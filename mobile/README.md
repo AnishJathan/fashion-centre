@@ -62,6 +62,8 @@ Open a successful **Verify Fashion Centre** run in GitHub Actions. Its artifacts
 
 Install the Android preview with `adb install -r app-release.apk` on a compatible device. Android requires matching signing keys for in-place updates. For iOS, extract FashionCentre-simulator.zip and drag FashionCentre.app onto a booted Apple Silicon Simulator.
 
+To build the same Android preview on macOS or Linux, set `JAVA_HOME` to JDK 17, configure the Android SDK and run `npm run build:preview:android` from `mobile/`. The build uses the installed JDK and writes the APK to `android/app/build/outputs/apk/release/app-release.apk`.
+
 For a signed device or store build, run EAS CLI from this directory under the team Expo account. Link the team project with `eas init` on first setup. Use `eas build --profile preview --platform ios` for registered iPhones or `eas build --profile production --platform all` for the Play Store AAB and App Store IPA. Device and store distribution require the team's signing credentials. Keep them in the build service.
 
 Preview, TestFlight, and production builds use the same Cloudflare API origin. The current app returns from provider sign-in at `fashioncentre-app://auth/complete` so Android opens the correct app when a preview is also installed. Deploy the matching Worker before distributing the current native build. Older copies continue to use `fashioncentre://auth/complete`.
