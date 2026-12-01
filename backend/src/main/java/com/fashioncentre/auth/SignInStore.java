@@ -19,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 class SignInStore {
     static final Duration FLOW_TTL = Duration.ofMinutes(10);
     static final String MERCHANT_COOKIE = "fc_merchant";
+    private static final String APP_STATE_PREFIX = "app_";
     private static final SecureRandom RANDOM = new SecureRandom();
     private final JdbcTemplate db;
     private final AuthService accounts;
@@ -39,6 +40,13 @@ class SignInStore {
     }
 
     static boolean validToken(String value) { return value != null && value.matches("[A-Za-z0-9_-]{43}"); }
+    // Include the selected native callback in the state hash so it stays bound to this flow.
+    static String state(boolean currentApp) { return (currentApp ? APP_STATE_PREFIX : "") + token(); }
+    static boolean isCurrentAppState(String value) {
+        return value != null && value.startsWith(APP_STATE_PREFIX) && validToken(value.substring(APP_STATE_PREFIX.length()));
+    }
+    static boolean validState(String value) { return validToken(value) || isCurrentAppState(value); }
+
     static ResponseStatusException invalid() { return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Restart sign-in."); }
     private static Timestamp timestamp(Instant time) { return Timestamp.from(time); }
 
@@ -59,7 +67,7 @@ class SignInStore {
     /** Commit the single-use state before any provider call, including on an ambiguous exchange failure. */
     @Transactional
     public Flow claim(String state, String browserKey, String provider) {
-        if (!validToken(state) || !validToken(browserKey)) throw invalid();
+        if (!validState(state) || !validToken(browserKey)) throw invalid();
         String hash = AuthService.sha256(state);
         int claimed = db.update("""
                 UPDATE provider_sign_ins SET browser_hash = NULL

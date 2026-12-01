@@ -2,7 +2,7 @@
   "expo": {
     "name": "Fashion Centre",
     "slug": "fashion-centre",
-    "scheme": "fashioncentre",
+    "scheme": ["fashioncentre-app", "fashioncentre"],
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",

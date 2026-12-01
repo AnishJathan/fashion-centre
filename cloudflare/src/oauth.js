@@ -5,7 +5,10 @@ import {body,bytes,cookie,digest,fail,identity,input,json,now,random,readCookie,
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const token=/^[A-Za-z0-9_-]{43}$/;
 const base='/api/auth/sign-in/';
-const appReturn='fashioncentre://auth/complete';
+const legacyAppReturn='fashioncentre://auth/complete';
+const appReturn='fashioncentre-app://auth/complete';
+const appStatePrefix='app_';
+const supportedAppReturn=value=>value===appReturn||value===legacyAppReturn;
 export const appleCallback=base+'apple/callback';
 
 export function appleReady(req,env) {
@@ -78,19 +81,20 @@ export async function oauth(req,env,p,action) {
   if(action==='start'&&req.method==='POST'){
     const {platform,shop,returnTo}=await input(req)||{};
     if(!['native','web'].includes(platform)||(shopify&&!shopPattern.test(shop))||
-       (returnTo!=null&&(platform!=='native'||returnTo!==appReturn)))fail(400,'Invalid sign-in request.');
+       (returnTo!=null&&(platform!=='native'||!supportedAppReturn(returnTo))))fail(400,'Invalid sign-in request.');
     const url=new URL(base+p+'/browser',origin);url.searchParams.set('platform',platform);
     if(shopify)url.searchParams.set('shop',shop);
     if(platform==='web')return json({url:url.href});
-    if(returnTo===appReturn)url.searchParams.set('return',appReturn);
+    if(returnTo!=null)url.searchParams.set('return',returnTo);
     const verifier=random();url.searchParams.set('challenge',await digest(verifier));return json({url:url.href,verifier});
   }
   if(action==='browser'&&req.method==='GET'){
     const shop=shopify?q.get('shop'):null, challenge=q.get('challenge'), platform=q.get('platform');
     const returnTo=q.get('return');
-    if(!((platform==='web'&&challenge===null&&returnTo===null)||(platform==='native'&&token.test(challenge)&&(returnTo===null||returnTo===appReturn)))||
+    if(!((platform==='web'&&challenge===null&&returnTo===null)||(platform==='native'&&token.test(challenge)&&(returnTo===null||supportedAppReturn(returnTo))))||
        (shopify&&!shopPattern.test(shop)))fail(400,'Invalid sign-in request.');
-    const state=random(),key=random();
+    // The state hash binds the callback namespace without changing the database schema.
+    const state=(returnTo===appReturn?appStatePrefix:'')+random(),key=random();
     await env.DB.prepare('INSERT INTO flows VALUES(?,?,?,?,?,?)').bind(await digest(state),p,await digest(key),shop,challenge,now()+600).run();
     const dest=new URL(apple?appleIssuer+'/auth/authorize':google?'https://accounts.google.com/o/oauth2/v2/auth':'https://'+shop+'/admin/oauth/authorize');
     const params={client_id:id,redirect_uri:callback,state};
@@ -98,10 +102,10 @@ export async function oauth(req,env,p,action) {
     else{
       Object.assign(params,{response_type:'code',nonce:await digest('nonce:'+key)});
       if(apple)Object.assign(params,{scope:'name email',response_mode:'form_post'});
-      else Object.assign(params,{scope:'openid profile email',code_challenge_method:'S256',code_challenge:await digest(key)});
+      else Object.assign(params,{scope:'openid profile email',prompt:'select_account',code_challenge_method:'S256',code_challenge:await digest(key)});
     }
     dest.search=new URLSearchParams(params).toString();
-    return redirect(dest,[bindingCookie(p,'fc_bind_'+state.slice(0,16),key,600)]);
+    return redirect(dest,[bindingCookie(p,'fc_bind_'+state.slice(-43,-27),key,600)]);
   }
   if(action==='callback'&&req.method===(apple?'POST':'GET')){
     if(apple&&req.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='application/x-www-form-urlencoded'){
@@ -109,8 +113,10 @@ export async function oauth(req,env,p,action) {
     }
     const params=apple?new URLSearchParams(await (await body(req,8192)).text()):q;
     const state=params.get('state');
-    if(!token.test(state)||new Set(params.keys()).size!==params.size)fail(400,'Restart sign-in.');
-    const name='fc_bind_'+state.slice(0,16),key=readCookie(req,name);
+    const appState=state?.startsWith(appStatePrefix)&&token.test(state.slice(appStatePrefix.length));
+    if(!(token.test(state)||appState)||new Set(params.keys()).size!==params.size)fail(400,'Restart sign-in.');
+    const returnTo=appState?appReturn:legacyAppReturn;
+    const name='fc_bind_'+state.slice(-43,-27),key=readCookie(req,name);
     const flow=await env.DB.prepare('DELETE FROM flows WHERE hash=? AND provider=? AND binding=? AND expires>? RETURNING *').bind(await digest(state),p,await digest(key),now()).first();
     if(!flow)fail(400,'Restart sign-in.');
     const cookies=[bindingCookie(p,name,'',0)],route=shopify?'#/owner':'#/login';
@@ -120,11 +126,11 @@ export async function oauth(req,env,p,action) {
       const who=await exchange(env,p,flow,params,key,callback);
       if(flow.challenge){
         const grant=random();await env.DB.prepare('INSERT INTO grants VALUES(?,?,?,?,?,?)').bind(await digest(grant),p,who.subject,flow.challenge,now()+90,who.expires).run();
-        return redirect(appReturn+'?grant='+grant,cookies);
+        return redirect(returnTo+'?grant='+grant,cookies);
       }
       cookies.push(await session(env,kind,who.subject,who.expires));status='success';
     }catch(error){status='failed';if(google)reason='&reason='+(error instanceof GoogleFailure?error.reason:'provider_response');}
-    return redirect(flow.challenge?appReturn+'?signin='+status+reason:origin+'/?signin='+status+reason+route,cookies);
+    return redirect(flow.challenge?returnTo+'?signin='+status+reason:origin+'/?signin='+status+reason+route,cookies);
   }
   if(action==='finish'&&req.method==='POST'){
     const {grant,verifier}=await input(req);if(!token.test(grant)||!token.test(verifier))fail(400,'Restart sign-in.');

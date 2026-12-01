@@ -16,7 +16,7 @@ npm test
 npm run dev
 ```
 
-For deployment, verify the team identity with `npx wrangler whoami`, apply pending D1 migrations with `--remote`, then run `npm run deploy`. Build the web assets again after web changes. Set EXPO_PUBLIC_API_URL in mobile/.env.local or the native build environment to the public HTTPS origin and restart Expo. Local Worker secrets belong in .dev.vars. Use Wrangler secrets for production.
+For deployment, verify the team identity with `npx wrangler whoami`, apply pending D1 migrations with `--remote`, then run `npm run deploy`. Build the web assets again after web changes. Deploy the Worker before distributing native builds that return via `fashioncentre-app://auth/complete`. Older native builds continue to use `fashioncentre://auth/complete`. Set EXPO_PUBLIC_API_URL in mobile/.env.local or the native build environment to the public HTTPS origin and restart Expo. Local Worker secrets belong in .dev.vars. Use Wrangler secrets for production.
 
 ## Provider setup
 

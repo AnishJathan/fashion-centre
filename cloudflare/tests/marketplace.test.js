@@ -115,12 +115,13 @@ test('Google native callback exchanges the code, verifies identity and creates a
   const bindings = {...env, AUTH_PUBLIC_ORIGIN:origin, GOOGLE_CLIENT_ID:client, GOOGLE_CLIENT_SECRET:'test-only'};
   const call = (path, init) => worker.fetch(new Request(origin + path, init), bindings);
   const post = value => ({method:'POST', body:JSON.stringify(value)});
-  const appReturn = 'fashioncentre://auth/complete';
+  const appReturn = 'fashioncentre-app://auth/complete';
   const start = await (await call('/api/auth/sign-in/google/start', post({platform:'native',returnTo:appReturn}))).json();
   assert.equal(new URL(start.url).searchParams.get('return'), appReturn);
   const browser = await worker.fetch(new Request(start.url), bindings);
   const google = new URL(browser.headers.get('Location'));
   assert.equal(google.searchParams.get('scope'), 'openid profile email');
+  assert.equal(google.searchParams.get('prompt'), 'select_account');
   const binding = browser.headers.getSetCookie()[0].split(';')[0];
   const idToken = await new SignJWT({nonce:google.searchParams.get('nonce'),email:'google@example.test',email_verified:true})
     .setProtectedHeader({alg:'RS256', kid:jwk.kid}).setIssuer('https://accounts.google.com')
@@ -137,7 +138,7 @@ test('Google native callback exchanges the code, verifies identity and creates a
   const callback = await call('/api/auth/sign-in/google/callback?code=test-code&state=' + google.searchParams.get('state'), {headers:{Cookie:binding}});
   const returned = new URL(callback.headers.get('Location'));
   assert.equal(returned.origin, 'null');
-  assert.equal(returned.protocol + '//' + returned.host + returned.pathname, 'fashioncentre://auth/complete');
+  assert.equal(returned.protocol + '//' + returned.host + returned.pathname, appReturn);
   const finish = await call('/api/auth/sign-in/google/finish', post({grant:returned.searchParams.get('grant'), verifier:start.verifier}));
   assert.equal(finish.status, 204);
   const account = await call('/api/auth/me?include=contact', {headers:{Cookie:finish.headers.getSetCookie()[0].split(';')[0]}});

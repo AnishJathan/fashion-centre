@@ -17,7 +17,7 @@ test("native return exchanges both one-time proofs with the initiating provider"
   const start = await beginSignIn(async (path, init) => {
     assert.equal(path, "/api/auth/sign-in/shopify/start");
     assert.deepEqual(JSON.parse(String(init.body)), {platform:"native",shop:"fixture.myshopify.com",returnTo:appReturn});
-    return Response.json({url:origin+"/api/auth/sign-in/shopify/browser?platform=native", verifier});
+    return Response.json({url:origin+"/api/auth/sign-in/shopify/browser?platform=native&return="+encodeURIComponent(appReturn), verifier});
   }, origin, "native", "shopify", "fixture.myshopify.com");
   await finishNativeSignIn(async (path, init) => {
     assert.equal(path, "/api/auth/sign-in/shopify/finish");
@@ -33,6 +33,10 @@ test("unexpected addresses and cancellations never submit a grant", async () => 
     origin, "web", "google"), /doesn’t match/);
   await assert.rejects(beginSignIn(async () => Response.json({
     url: origin + "/api/auth/sign-in/google/browser?platform=native&return=" + encodeURIComponent("fashioncentre://other/complete"),
+    verifier: "v".repeat(43),
+  }), origin, "native", "google"), /doesn’t match/);
+  await assert.rejects(beginSignIn(async () => Response.json({
+    url: origin + "/api/auth/sign-in/google/browser?platform=native",
     verifier: "v".repeat(43),
   }), origin, "native", "google"), /doesn’t match/);
   const never = async () => {throw Error("unexpected transport request");};

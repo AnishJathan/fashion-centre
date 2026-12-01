@@ -73,8 +73,9 @@ export function scopeRoute(next: Route, current: Route): Route {
 export function parseLink(value: string): Route | null {
   if (value.length > 8192) return null;
   let path: string;
-  if (value.startsWith("fashioncentre://"))
-    path = "/" + value.slice("fashioncentre://".length).replace(/^\/+/, "");
+  const appScheme = /^fashioncentre(?:-app)?:\/\//.exec(value);
+  if (appScheme)
+    path = "/" + value.slice(appScheme[0].length).replace(/^\/+/, "");
   else if (value.startsWith("#/")) path = value.slice(1);
   else if (value.startsWith("/")) path = value;
   else return null;

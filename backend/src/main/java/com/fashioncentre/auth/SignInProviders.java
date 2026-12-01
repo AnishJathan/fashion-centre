@@ -26,7 +26,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 class SignInProviders {
     static final String BASE = "/api/auth/sign-in/";
-    static final String APP_RETURN = "fashioncentre://auth/complete";
+    static final String LEGACY_APP_RETURN = "fashioncentre://auth/complete";
+    static final String APP_RETURN = "fashioncentre-app://auth/complete";
     private static final String GOOGLE_KEYS = "https://www.googleapis.com/oauth2/v3/certs";
     private final String origin, googleId, googleSecret, shopifyId, shopifySecret;
     private final AppleSignIn apple;
@@ -100,7 +101,7 @@ class SignInProviders {
                     + common + "&scope=read_products&grant_options%5B%5D=per-user");
         }
         return URI.create("https://accounts.google.com/o/oauth2/v2/auth?client_id=" + encode(googleId) + common
-                + "&response_type=code&scope=openid%20profile%20email&nonce=" + nonce(browserKey)
+                + "&response_type=code&scope=openid%20profile%20email&prompt=select_account&nonce=" + nonce(browserKey)
                 + "&code_challenge_method=S256&code_challenge=" + SignInStore.challenge(browserKey));
     }
 

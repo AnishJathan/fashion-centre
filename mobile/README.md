@@ -28,7 +28,7 @@ For iOS, configure a reachable API origin and run `npm run ios` on a Mac with Xc
 
 The [design guide](../docs/design.md) describes the shared tokens, navigation and discovery controls.
 
-Shopper sign-in offers Google and WhatsApp. The country picker searches by name, ISO abbreviation or calling code. Merchants use **Merchant sign-in with Shopify** or the brand-owner dashboard. Both providers use the system browser and return to the installed app. Rebuild the native app when adding the Expo WebBrowser module. [Provider setup and callback URLs](../backend/README.md#google-and-shopify-sign-in)
+Shopper sign-in offers Google, WhatsApp and Apple when the backend reports it is configured. The country picker searches by name, ISO abbreviation or calling code. Merchants open **For stores** and sign in with Shopify. Google, Apple and Shopify use the system browser and return to the installed app. [Provider setup and callback URLs](../cloudflare/README.md#provider-setup)
 
 ## Code map
 
@@ -63,4 +63,4 @@ Install the Android preview with `adb install -r app-release.apk` on a compatibl
 
 For a signed device or store build, run EAS CLI from this directory under the team Expo account. Link the team project with `eas init` on first setup. Use `eas build --profile preview --platform ios` for registered iPhones or `eas build --profile production --platform all` for the Play Store AAB and App Store IPA. Device and store distribution require the team's signing credentials. Keep them in the build service.
 
-Preview, TestFlight, and production builds use the same Cloudflare API origin. Installed apps return from Google and Apple at `fashioncentre://auth/complete`.
+Preview, TestFlight, and production builds use the same Cloudflare API origin. The current app returns from provider sign-in at `fashioncentre-app://auth/complete` so Android opens the correct app when a preview is also installed. Deploy the matching Worker before distributing the current native build. Older copies continue to use `fashioncentre://auth/complete`.

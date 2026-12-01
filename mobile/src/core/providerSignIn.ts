@@ -4,7 +4,7 @@ export type Provider = "google" | "apple" | "shopify";
 type Transport = (path: string, init: RequestInit) => Promise<Response>;
 const base = "/api/auth/sign-in/";
 const token = /^[A-Za-z0-9_-]{43}$/;
-export const appReturn = "fashioncentre://auth/complete";
+export const appReturn = "fashioncentre-app://auth/complete";
 
 export async function beginSignIn(send: Transport, origin: string, platform: "web" | "native", provider: Provider, shop?: string) {
   const name = provider === "google" ? "Google" : provider === "apple" ? "Apple" : "Shopify";
@@ -20,9 +20,8 @@ export async function beginSignIn(send: Transport, origin: string, platform: "we
   let target: URL;
   try { target = new URL(data?.url); }
   catch { throw new Error("Fashion Centre returned an invalid sign-in address. Please try again."); }
-  const returned = target.searchParams.get("return");
-  // Older releases use the canonical callback without echoing it in the start response.
-  if ((returned !== null && (platform !== "native" || returned !== appReturn)) ||
+  const expectedReturn = platform === "native" ? appReturn : null;
+  if (target.searchParams.get("return") !== expectedReturn ||
       target.origin !== origin || target.pathname !== base + provider + "/browser" || target.username || target.password ||
       target.searchParams.get("platform") !== platform || (platform === "native" && (typeof data.verifier !== "string" || !token.test(data.verifier))))
     throw new Error("The sign-in address doesn’t match this Fashion Centre server.");
@@ -56,7 +55,7 @@ export async function merchantSession(send: Transport, signal?: AbortSignal): Pr
 
 export async function finishNativeSignIn(send: Transport, provider: Provider, url: string, verifier: string) {
   const result = new URL(url);
-  if (result.protocol !== "fashioncentre:" || result.host !== "auth" || result.pathname !== "/complete" ||
+  if (result.protocol + "//" + result.host + result.pathname !== appReturn ||
       result.username || result.password || result.hash) throw new Error("Unexpected sign-in return address.");
   const message = signInMessage(result.searchParams.get("signin"));
   if (message) throw new Error(message);

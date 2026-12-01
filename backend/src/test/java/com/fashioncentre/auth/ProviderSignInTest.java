@@ -56,7 +56,11 @@ class ProviderSignInTest {
     record Flow(String provider, String verifier, String state, Cookie binding) {}
 
     private Flow begin(String provider, String platform) throws Exception {
-        String body = json.writeValueAsString(Map.of("platform",platform,"shop",SHOP));
+        return begin(provider, platform, null);
+    }
+
+    private Flow begin(String provider, String platform, String returnTo) throws Exception {
+        String body = json.writeValueAsString(new SignInController.Start(platform, SHOP, returnTo));
         var start = mvc.perform(post(BASE + provider + "/start").contentType("application/json").content(body))
                 .andExpect(status().isOk()).andReturn().getResponse();
         JsonNode data = json.readTree(start.getContentAsString());
@@ -109,7 +113,7 @@ class ProviderSignInTest {
         mvc.perform(get(BASE+"shopify/callback").param("state",flow.state()).param("code","fixture")).andExpect(status().isBadRequest());
         var response = callback(flow);
         assertThat(response.getCookie(SignInStore.MERCHANT_COOKIE)).isNull();
-        assertThat(response.getRedirectedUrl()).startsWith(SignInProviders.APP_RETURN + "?grant=");
+        assertThat(response.getRedirectedUrl()).startsWith(SignInProviders.LEGACY_APP_RETURN + "?grant=");
         String grant = UriComponentsBuilder.fromUriString(response.getRedirectedUrl()).build().getQueryParams().getFirst("grant");
         assertThat(response.getRedirectedUrl()).doesNotContain(flow.verifier());
         mvc.perform(get(BASE+"shopify/callback").param("state",flow.state()).param("code","fixture").cookie(flow.binding()))
@@ -137,7 +141,7 @@ class ProviderSignInTest {
         doReturn(new SignInProviders.Identity("fixture-sub", "Taylor", null, "apple@example.test"))
                 .when(providers).exchange(eq("apple"),isNull(),anyMap(),anyString());
 
-        var flow = begin("apple", "native");
+        var flow = begin("apple", "native", SignInProviders.APP_RETURN);
         mvc.perform(get(BASE+"apple/callback").param("state",flow.state()).cookie(flow.binding()))
                 .andExpect(status().isMethodNotAllowed());
         mvc.perform(post(BASE+"apple/callback").contentType("application/x-www-form-urlencoded")
@@ -145,6 +149,7 @@ class ProviderSignInTest {
         var callback = mvc.perform(post(BASE+"apple/callback").contentType("application/x-www-form-urlencoded")
                 .param("state",flow.state()).param("code","fixture-code").cookie(flow.binding()))
                 .andExpect(status().isSeeOther()).andReturn().getResponse();
+        assertThat(callback.getRedirectedUrl()).startsWith(SignInProviders.APP_RETURN + "?grant=");
         String grant = UriComponentsBuilder.fromUriString(callback.getRedirectedUrl()).build()
                 .getQueryParams().getFirst("grant");
         var data = json.writeValueAsString(Map.of("grant",grant,"verifier",flow.verifier()));
@@ -160,7 +165,7 @@ class ProviderSignInTest {
     @Test void cancellationReturnsToTheInitiatingClientAndBadStoreIsRejected() throws Exception {
         var flow = begin("google", "native");
         mvc.perform(get(BASE+"google/callback").param("state",flow.state()).param("error","access_denied").cookie(flow.binding()))
-                .andExpect(status().isSeeOther()).andExpect(redirectedUrl(SignInProviders.APP_RETURN+"?signin=cancelled"));
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl(SignInProviders.LEGACY_APP_RETURN+"?signin=cancelled"));
         mvc.perform(post(BASE+"shopify/start").contentType("application/json")
                 .content("{\"platform\":\"web\",\"shop\":\"other.example\"}")).andExpect(status().isBadRequest());
     }

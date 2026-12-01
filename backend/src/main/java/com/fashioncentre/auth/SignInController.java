@@ -40,7 +40,8 @@ class SignInController {
         validateReturn(nativeApp, input.returnTo());
         String verifier = nativeApp ? SignInStore.token() : null;
         String url = origin + SignInProviders.BASE + provider + "/browser?platform=" + input.platform()
-                + (nativeApp ? "&challenge=" + SignInStore.challenge(verifier) : "") + (input.returnTo() == null ? "" : "&return=" + SignInProviders.encode(SignInProviders.APP_RETURN))
+                + (nativeApp ? "&challenge=" + SignInStore.challenge(verifier) : "")
+                + (input.returnTo() == null ? "" : "&return=" + SignInProviders.encode(input.returnTo()))
                 + (shop == null ? "" : "&shop=" + shop);
         return response(200).body(nativeApp ? Map.of("url", url, "verifier", verifier) : Map.of("url", url));
     }
@@ -54,7 +55,7 @@ class SignInController {
             throw SignInStore.invalid();
         validateReturn("native".equals(platform), returnTo);
         String domain = "shopify".equals(provider) ? SignInProviders.shop(shop) : null;
-        String state = SignInStore.token(), key = SignInStore.token();
+        String state = SignInStore.state(SignInProviders.APP_RETURN.equals(returnTo)), key = SignInStore.token();
         store.begin(state, key, provider, challenge, domain);
         return response(303).location(providers.authorization(provider, domain, state, key))
                 .header(HttpHeaders.SET_COOKIE, bindingCookie(provider, state, key, SignInStore.FLOW_TTL)).build();
@@ -74,7 +75,8 @@ class SignInController {
         if (params.size() > 20 || params.values().stream().anyMatch(v -> v.size() != 1 || v.get(0).length() > 4096))
             throw SignInStore.invalid();
         String state = params.getFirst("state");
-        if (!SignInStore.validToken(state)) throw SignInStore.invalid();
+        if (!SignInStore.validState(state)) throw SignInStore.invalid();
+        String returnTo = SignInStore.isCurrentAppState(state) ? SignInProviders.APP_RETURN : SignInProviders.LEGACY_APP_RETURN;
         String name = bindingName(state);
         String key = request.getCookies() == null ? null : Arrays.stream(request.getCookies())
                 .filter(c -> name.equals(c.getName())).map(Cookie::getValue).findFirst().orElse(null);
@@ -93,14 +95,14 @@ class SignInController {
             if (identity != null) {
                 if (flow.challenge() != null) {
                     String grant = store.grant(flow, identity);
-                    return redirect.location(URI.create(SignInProviders.APP_RETURN + "?grant=" + grant)).build();
+                    return redirect.location(URI.create(returnTo + "?grant=" + grant)).build();
                 }
                 setSession(redirect, store.session(provider, flow.shop(), identity));
                 result = "success";
             }
         }
         String target = flow.challenge() == null ? origin + "/?signin=" + result + webRoute
-                : SignInProviders.APP_RETURN + "?signin=" + result;
+                : returnTo + "?signin=" + result;
         return redirect.location(URI.create(target)).build();
     }
 
@@ -127,9 +129,14 @@ class SignInController {
         return response.header(HttpHeaders.SET_COOKIE, AuthController.sessionCookie(session.cookie(), session.token(), session.ttl(), "/").toString());
     }
 
-    private static String bindingName(String state) { return "fc_oauth_" + state.substring(0,16); }
+    private static String bindingName(String state) {
+        int tokenStart = state.length() - 43;
+        return "fc_oauth_" + state.substring(tokenStart, tokenStart + 16);
+    }
     private static void validateReturn(boolean nativeApp, String value) {
-        if (value != null && (!nativeApp || !SignInProviders.APP_RETURN.equals(value))) throw SignInStore.invalid();
+        if (value != null && (!nativeApp || !(SignInProviders.APP_RETURN.equals(value) || SignInProviders.LEGACY_APP_RETURN.equals(value)))) {
+            throw SignInStore.invalid();
+        }
     }
 
     private static String bindingCookie(String provider, String state, String value, Duration ttl) {
