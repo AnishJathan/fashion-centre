@@ -44,6 +44,29 @@ test('published directory and checkout depend on merchant publication, unrelated
   assert.equal((await publish('fc_merchant=merchant')).status,200);
   assert.equal((await checkout()).status,404);
 });
+test('a locked Shopify storefront stays unpublished and the merchant session stays valid', async t => {
+  const lockedShop = 'locked-shop.myshopify.com';
+  const merchantCookie = 'fc_merchant=locked-store-owner';
+  await env.DB.prepare('INSERT INTO stores VALUES(?,?,0)').bind(lockedShop, 'Locked Shop').run();
+  await env.DB.prepare('INSERT INTO sessions VALUES(?,?,?,?)')
+    .bind(await digest('locked-store-owner'), 'shopify', lockedShop, now() + 60).run();
+  t.mock.method(globalThis, 'fetch', async address => {
+    assert.equal(address, 'https://locked-shop.myshopify.com/api/2026-10/graphql.json');
+    return Response.json({errors: [{message: 'Online Store channel is locked.'}]}, {status: 400});
+  });
+
+  const response = await route('/api/merchant/shopify/publish', {
+    method: 'POST',
+    headers: {Cookie: merchantCookie},
+    body: '{"published":true}',
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, 'shopify_storefront_locked');
+  const store = await env.DB.prepare('SELECT published FROM stores WHERE shop=?').bind(lockedShop).first();
+  assert.equal(store.published, 0);
+  const session = await route('/api/auth/sign-in/shopify/me', {headers: {Cookie: merchantCookie}});
+  assert.deepEqual(await session.json(), {shop: lockedShop});
+});
 test('anonymous photos and invalid uninstall requests fail before private data changes',async()=>{
   assert.equal((await route('/api/users/me/photo')).status,401);
   const result=await worker.fetch(new Request('https://fashion.example/api/merchant/shopify/webhook',{method:'POST',body:'{}'}),{...env,SHOPIFY_CLIENT_SECRET:'fixture'});

@@ -10,6 +10,8 @@ test('readiness network failure fails closed',async({page})=>{await page.route('
 
 test('Cloudflare merchant previews and publishes without Java-only routes', async ({ page }) => {
   let published = false;
+  let storefrontLocked = true;
+  const lockedMessage = 'Shopify has locked this store’s Online Store channel.';
   const javaRequests: string[] = [];
   await page.route('**/api/merchant/shopify/stores', route => {
     javaRequests.push(route.request().url());
@@ -30,13 +32,26 @@ test('Cloudflare merchant previews and publishes without Java-only routes', asyn
   }));
   await page.route('**/api/merchant/shopify/publish', route => {
     const input = route.request().postDataJSON();
+    if (input.published && storefrontLocked) {
+      return route.fulfill({ status: 409, json: { code: 'shopify_storefront_locked', message: lockedMessage } });
+    }
     published = input.published;
     return route.fulfill({ json: { published, key: 'shop-fixture' } });
   });
   await page.goto('/#/owner');
   await expect(page.getByRole('heading', { name: 'Products from fixture.myshopify.com' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Publish to Brands' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Publish store', exact: true }).click();
+  const storefront = page.locator('section').filter({
+    has: page.getByRole('heading', { name: 'Products from fixture.myshopify.com' }),
+  });
+  const publishButton = page.getByRole('button', { name: 'Publish store', exact: true });
+  await publishButton.click();
+  await expect(storefront.getByRole('alert')).toHaveText(lockedMessage);
+  await expect(page.getByRole('button', { name: 'Sign out of merchant account' })).toBeVisible();
+
+  storefrontLocked = false;
+  await publishButton.click();
+  await expect(storefront.getByText(lockedMessage)).toHaveCount(0);
   await expect(page.getByText('Your collection is visible to shoppers.')).toBeVisible();
   await page.getByRole('button', { name: 'Unpublish store', exact: true }).click();
   await expect(page.getByText('Your collection is not currently published.')).toBeVisible();

@@ -30,3 +30,16 @@ export function merchantReadinessBlockers(value: unknown): string[] {
     throw new Error("Invalid readiness response.");
   return data.blockers;
 }
+
+export const storefrontRetryMessage = "Couldn’t update your storefront. Please try again.";
+
+export async function storefrontPublicationError(response: Response): Promise<string | null> {
+  if (response.ok) return null;
+  if (response.status === 409) {
+    const failure = await response.json().catch(() => null);
+    if (failure?.code === "shopify_storefront_locked" && typeof failure.message === "string") {
+      return failure.message.trim() || storefrontRetryMessage;
+    }
+  }
+  return storefrontRetryMessage;
+}

@@ -4,6 +4,7 @@ import { BrandLink } from './StoreNavigation';
 import { canonicalShop } from './merchant';
 import { browserSignIn, takeSignInResult } from './providerSignIn';
 import { merchantSession } from '../mobile/src/core/providerSignIn';
+import { storefrontPublicationError, storefrontRetryMessage } from '../mobile/src/settingsPresentation';
 import { loadMerchantStores, loadMerchantCatalogue, money } from './domain';
 import type { ConnectedStore, Brand } from './domain';
 import './merchant.css';
@@ -22,6 +23,7 @@ export function MerchantDashboard() {
   const [activeShop, setActiveShop] = useState('');
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [publicationError, setPublicationError] = useState('');
 
   const [data, setData] = useState<Readiness | null>(null);
   const [error, setError] = useState('');
@@ -182,6 +184,7 @@ export function MerchantDashboard() {
       if (!response.ok) throw new Error();
 
       setActiveShop('');
+      setPublicationError('');
       setCatalogue(null);
       setChecked(false);
       setStores(null);
@@ -242,7 +245,7 @@ export function MerchantDashboard() {
     if (!activeShop || busy || !data) return;
 
     setBusy(true);
-    setAuthError('');
+    setPublicationError('');
 
     try {
       const response = await fetch('/api/merchant/shopify/publish', {
@@ -254,12 +257,16 @@ export function MerchantDashboard() {
         body: JSON.stringify({ published: !data.published }),
       });
 
-      if (!response.ok) throw new Error();
+      const message = await storefrontPublicationError(response);
+      if (message) {
+        setPublicationError(message);
+        return;
+      }
 
       setRetry(value => value + 1);
       window.dispatchEvent(new Event('store-directory-changed'));
     } catch {
-      setAuthError('Couldn’t update your store. Please check your permissions and retry.');
+      setPublicationError(storefrontRetryMessage);
     } finally {
       setBusy(false);
     }
@@ -456,6 +463,7 @@ export function MerchantDashboard() {
               >
                 {data.published ? 'Unpublish store' : 'Publish store'}
               </button>
+              {publicationError && <p role="alert">{publicationError}</p>}
             </>
           )}
 

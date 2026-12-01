@@ -24,7 +24,16 @@ export function checkoutLink(shop,lines){
 }
 export async function catalogue(shop){
   const r=await fetch('https://'+shop+'/api/2026-10/graphql.json',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},body:JSON.stringify({query}),signal:AbortSignal.timeout(12000)});
-  if(!r.ok)fail(502,'The Shopify catalogue is unavailable.');
+  if (!r.ok) {
+    const failure = r.status === 400 ? await r.json().catch(() => null) : null;
+    if (Array.isArray(failure?.errors) && failure.errors.some(error => error?.message === 'Online Store channel is locked.')) {
+      throw json({
+        code: 'shopify_storefront_locked',
+        message: 'Shopify has locked this store’s Online Store channel. Publishing needs a storefront shoppers can open.',
+      }, 409);
+    }
+    fail(502, 'The Shopify catalogue is unavailable.');
+  }
   const data=await r.json(),products=data.data?.products;
   if(data.errors||!Array.isArray(products?.nodes))fail(502,'Enable Storefront API access and publish products to this sales channel.');
   return presentCatalogue(storeKey(shop), shop.split('.')[0], products);

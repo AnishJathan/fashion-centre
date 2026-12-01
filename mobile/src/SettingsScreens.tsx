@@ -28,6 +28,8 @@ import {
 import {
   merchantReadinessBlockers,
   shopifyDomain,
+  storefrontPublicationError,
+  storefrontRetryMessage,
 } from "./settingsPresentation";
 
 type Props = { route: Route; navigate: (r: Route) => void; back: () => void };
@@ -287,6 +289,7 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
   const [blockers, setBlockers] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [publication,setPublication]=useState<boolean|null>(null);
+  const [publicationError, setPublicationError] = useState("");
   const app=useApp();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -335,15 +338,49 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
       if (activeShop) {
         const response = await apiFetch("/api/auth/sign-in/shopify/logout", {method:"POST"});
         if (!response.ok) throw Error("Couldn’t sign out. Please try again.");
-        if (mounted.current) { setActiveShop(""); setChecked(false); }
+        if (mounted.current) {
+          setActiveShop("");
+          setChecked(false);
+          setPublicationError("");
+          setRetry(value => value + 1);
+        }
       } else {
         await browserSignIn("shopify", host);
         const authenticated = await merchantSession(apiFetch);
         if (authenticated !== host) throw Error("Couldn’t confirm your merchant session. Please sign in again.");
-        if (mounted.current) setActiveShop(authenticated);
+        if (mounted.current) {
+          setActiveShop(authenticated);
+          setRetry(value => value + 1);
+        }
       }
     } catch (cause) {
       if (mounted.current) setAuthError(cause instanceof Error ? cause.message : "Couldn’t complete merchant sign-in.");
+    } finally {
+      pending.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+  async function togglePublication() {
+    if (pending.current || !activeShop || publication === null) return;
+    pending.current = true;
+    setBusy(true);
+    setPublicationError("");
+    try {
+      const response = await apiFetch("/api/merchant/shopify/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ published: !publication }),
+      });
+      const message = await storefrontPublicationError(response);
+      if (!mounted.current) return;
+      if (message) {
+        setPublicationError(message);
+        return;
+      }
+      setRetry(value => value + 1);
+      void app.reload();
+    } catch {
+      if (mounted.current) setPublicationError(storefrontRetryMessage);
     } finally {
       pending.current = false;
       if (mounted.current) setBusy(false);
@@ -402,12 +439,8 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
       </SettingsGroup>
       {publication!==null ? <SettingsGroup title="Your storefront"><SettingsContent>
         <Body>{publication ? "Your collection is visible to shoppers." : "Publish your Shopify collection to open your store."}</Body>
-        {!!activeShop && <Button label={publication ? "Unpublish store" : "Publish store"} disabled={busy} onPress={async()=>{
-          setBusy(true);setAuthError("");
-          try {const r=await apiFetch("/api/merchant/shopify/publish",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({published:!publication})});
-            if(!r.ok)throw Error();setRetry(n=>n+1);void app.reload();
-          }catch{setAuthError("Couldn’t update your storefront. Check its Shopify permissions and retry.");}finally{setBusy(false);}
-        }}/>}
+        {!!activeShop && <Button label={publication ? "Unpublish store" : "Publish store"} disabled={busy} onPress={togglePublication}/>}
+        {!!publicationError && <Status message={publicationError} error/>}
       </SettingsContent></SettingsGroup> : <SettingsGroup
         title="Connection readiness"
         footer="No connected stores, imported products or merchant analytics are available yet."
