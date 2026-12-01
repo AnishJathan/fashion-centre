@@ -59,6 +59,7 @@ import {
   pendingSubmissions,
   reserveSubmission,
   pollJob,
+  tryOnLimitMessage,
   validJobId,
 } from "./photo/jobs";
 const configuredUrl = (path: string) => {
@@ -736,15 +737,15 @@ function SavedTryOn({ route, navigate }: Props) {
         body: form,
         signal: abort.current?.signal,
       });
-      if (start.status === 401 || start.status === 409 || start.status === 503) postBegan = false;
+      if ([401, 409, 429, 503].includes(start.status)) postBegan = false;
       if (start.status === 401) tryOnSession.clear();
       if (!start.ok)
         throw new Error(
-          start.status === 401
+          await tryOnLimitMessage(start) ?? (start.status === 401
             ? "Session expired. Sign in again."
             : start.status === 409
               ? "Save your full-body photo first."
-              : start.status === 503 ? "Try-on generation is unavailable. Your saved photo is ready for a later attempt." : "Try-on submission was not accepted.",
+              : start.status === 503 ? "Try-on generation is unavailable. Your saved photo is ready for a later attempt." : "Try-on submission was not accepted."),
         );
       const job = (await start.json()) as {
         id?: string;

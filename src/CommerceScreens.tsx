@@ -1,7 +1,7 @@
 import {isLiveStore,storeCheckout} from '../mobile/src/core/storeCheckout';
 import { BrandLink } from './StoreNavigation';
 import { ThemeSettings } from './Appearance';
-import { profileHelp } from '../mobile/src/core/profileOptions';
+import { privacyPolicyPath, profileHelp } from '../mobile/src/core/profileOptions';
 import { ProfileAccount } from './ProfileAccount';
 import { LocalDataTools } from './LocalDataTools';
 import { CatalogueImage } from './CatalogueImage';
@@ -107,6 +107,7 @@ export function ProfileScreen({ state, dispatch, saved, followed, products, bran
       <button className="primary" type="submit">Save preferences</button>{message && <p role="status">{message}</p>}
     </form>
     <section className="commerce-panel"><h2>Help &amp; privacy</h2>
+      <p><a href={privacyPolicyPath}>Privacy policy</a></p>
       {hasHistory && <button className="secondary" onClick={async()=>{
         if (!window.confirm('Clear the recently viewed products and stores on this browser?')) return;
         try { await clearHistory();setPrivacyMessage('Browsing history cleared.'); }

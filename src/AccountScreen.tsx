@@ -7,6 +7,7 @@ import {defaultCountry, normalisePhone, type PhoneCountry} from '../mobile/src/p
 import appleButton from '../mobile/assets/identity/apple-sign-in.png';
 import googleMark from '../mobile/assets/identity/google-g.png';
 import {PhotoCapture} from './PhotoCapture';
+import {accountDeletionPath} from '../mobile/src/core/profileOptions';
 
 const API='/api/auth';
 type Step='phone'|'code'|'photo'|'success';
@@ -23,6 +24,7 @@ async function postJson<T>(path:string,body:unknown){
 }
 
 export default function AccountScreen({close,studio=false}:{close:()=>void;studio?:boolean}){
+  const deleting = new URLSearchParams(location.search).get('continue') === 'delete-account';
   const [step,setStep]=useState<Step>('phone');
   const [country,setCountry]=useState<PhoneCountry>(defaultCountry);
   const [phone,setPhone]=useState('');
@@ -54,17 +56,20 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
         if (!response.ok) throw Error();
         const me=await response.json();
         if (typeof me.id!=='string' || !me.id) throw Error();
-        if (!abort.signal.aborted) setStep(me.hasPhoto?'success':'photo');
+        if (!abort.signal.aborted) {
+          if (deleting) location.replace(accountDeletionPath);
+          else setStep(me.hasPhoto?'success':'photo');
+        }
       } catch {
         if (!abort.signal.aborted && result.returned) setError('Couldn’t confirm your session. Please sign in again.');
       }
     })();
     return ()=>abort.abort();
-  },[]);
+  },[deleting]);
 
   async function signInWith(provider:'apple'|'google'){
     setError('');
-    try { await openSignIn(provider, undefined, studio); }
+    try { await openSignIn(provider, undefined, studio, deleting); }
     catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Couldn’t start sign-in.');
     }
@@ -127,6 +132,10 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
       }
       // Returning user with a saved photo: skip the photo step
       setSavedNow(false);
+      if (deleting) {
+        location.replace(accountDeletionPath);
+        return;
+      }
       setStep(r.data?.hasPhoto?'success':'photo');
     }catch{
       setError('Network error. Check your connection and try again.');

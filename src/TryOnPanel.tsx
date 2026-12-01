@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Product } from './domain';
+import { tryOnLimitMessage } from '../mobile/src/photo/jobs';
 import './try-on.css';
 
 const PhotoCapture = lazy(() => import('./PhotoCapture').then(module => ({default:module.PhotoCapture})));
@@ -138,6 +139,8 @@ export function TryOnPanel({ product, onClose, initialPhoto, onSignIn }: { produ
         if (start.status >= 400 && start.status < 500 && start.status !== 408) providerMayHaveStarted = false;
         if (start.status === 503) {providerMayHaveStarted=false;throw new Error('Generation is currently unavailable. Your saved photo is ready for a later attempt.');}
         if (start.status === 401) throw new Error('Please sign in to try on outfits.');
+        const limit = await tryOnLimitMessage(start);
+        if (limit) throw new Error(limit);
         if (start.status === 409) throw new Error('Add your full-body photo first.');
         throw new Error('Could not start the try-on.');
       }
@@ -188,7 +191,7 @@ export function TryOnPanel({ product, onClose, initialPhoto, onSignIn }: { produ
     >
       <button className="try-on-close" onClick={close} aria-label="Close try-on">×</button>
       <h2>{product.name}</h2>
-      <p className="try-on-hint">Generating a look sends your saved photo and this product image to our try-on provider.</p>
+      <p className="try-on-hint">Starting a try-on sends your saved photo and this product image to Pruna.</p>
 
       <div className="try-on-image">
         {resultUrl ? <img src={resultUrl} alt={`You wearing ${product.name}`} />

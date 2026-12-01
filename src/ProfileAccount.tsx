@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { parseProfileAccount, type ProfileAccount as Account } from '../mobile/src/profileSession';
-import { saveProfileName } from '../mobile/src/core/profileOptions';
+import { accountDeletionPath, removeSavedPhoto, saveProfileName } from '../mobile/src/core/profileOptions';
 import { BrandLink } from './StoreNavigation';
 
 export function ProfileAccount() {
@@ -26,13 +26,17 @@ export function ProfileAccount() {
     void read();
     return () => controller.abort();
   },[revision]);
-  async function act(action: 'save'|'logout') {
+  async function act(action: 'save'|'logout'|'photo') {
     if(!account || busy) return;
     setBusy(true);setMessage('');
     try {
       if(action==='save') {
         const firstName=await saveProfileName(fetch,account.id,name);
         setAccount({...account,firstName});setEditing(false);setMessage('Name saved.');
+      } else if (action==='photo') {
+        await removeSavedPhoto(fetch, account.id);
+        setAccount({...account,hasPhoto:false});
+        setMessage('Saved photo deleted.');
       } else {
         const response=await fetch('/api/auth/logout',{method:'POST',credentials:'include'});
         if(!response.ok && response.status!==401) throw new Error('Could not sign out. Try again.');
@@ -57,7 +61,11 @@ export function ProfileAccount() {
       </form> : <div className="profile-actions">
         <button className="secondary" onClick={()=>{setName(account.firstName);setMessage('');setEditing(true);}}>Edit name</button>
         <BrandLink className="secondary" href="#/login">{account.hasPhoto?'Manage try-on photo':'Add try-on photo'}</BrandLink>
+        {account.hasPhoto && <button className="text-action" disabled={busy} onClick={()=>{
+          if (window.confirm('Delete the saved photo used for future try-ons?')) void act('photo');
+        }}>Delete saved photo</button>}
         <button className="text-action" disabled={busy} onClick={()=>void act('logout')}>Sign out</button>
+        <a className="text-action" href={accountDeletionPath}>Delete account</a>
       </div>}
     </> : <>
       <p>{phase==='checking'?'Checking your account…':phase==='guest'?'Sign in to save a photo and try on pieces.':'We couldn’t check your account. Your shopping options are available below.'}</p>

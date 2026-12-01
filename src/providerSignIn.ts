@@ -14,13 +14,15 @@ export function useBrowserSignIn() {
     return () => window.removeEventListener('pageshow', restoreSignInForm);
   }, []);
 
-  async function openSignIn(provider: Provider, shop?: string, studio = false) {
+  async function openSignIn(provider: Provider, shop?: string, studio = false, deleteAccount = false) {
     setOpeningProvider(provider);
     try {
       const { url } = await beginSignIn(fetch, location.origin, 'web', provider, shop);
       try {
         if (studio) sessionStorage.setItem('fc.signin.try', location.hash);
         else sessionStorage.removeItem('fc.signin.try');
+        if (deleteAccount) sessionStorage.setItem('fc.signin.delete', '1');
+        else sessionStorage.removeItem('fc.signin.delete');
       } catch { /* Sign-in still works without session storage. */ }
       location.assign(url);
     } catch (error) {

@@ -5,6 +5,7 @@ import {getPlatformProxy} from 'wrangler';
 import worker from '../src/index.js';
 import {checkoutLink} from '../src/marketplace.js';
 import {digest,now} from '../src/http.js';
+import {reserveTryOn} from '../src/try-on-limits.js';
 
 let platform,env;
 before(async()=>{
@@ -211,7 +212,7 @@ test('saved gallery photo and a garment generate an owner-only job and JPEG resu
   const subject='gallery-fixture', cookie='gallery-session';
   await env.DB.prepare('INSERT INTO users(id) VALUES(?)').bind(subject).run();
   await env.DB.prepare('INSERT INTO sessions VALUES(?,?,?,?)').bind(await digest(cookie),'google',subject,now()+180).run();
-  const bindings={...env,PRUNA_API_KEY:'test'};
+  const bindings={...env,PRUNA_API_KEY:'test',TRY_ON_ACCOUNT_LIMIT:'1'};
   const call=(path,init={})=>worker.fetch(new Request('https://fashion.example'+path,{...init,headers:{Cookie:'fc_session='+cookie,...init.headers}}),bindings);
   const photoPath='/api/users/me/photo';
   assert.equal((await call(photoPath,{method:'HEAD'})).status,404);
@@ -221,6 +222,9 @@ test('saved gallery photo and a garment generate an owner-only job and JPEG resu
   assert.equal((await call(photoPath,{method:'POST',body:form('file',person)})).status,200);
   assert.equal((await call(photoPath,{method:'HEAD'})).status,200);
   const files=[];
+  const predictionStarted = Promise.withResolvers();
+  const allowPrediction = Promise.withResolvers();
+  let generations = 0;
   t.mock.method(globalThis,'fetch',async (address,options)=>{
     const url=new URL(address);
     assert.equal(url.origin,'https://api.pruna.ai');
@@ -230,24 +234,105 @@ test('saved gallery photo and a garment generate an owner-only job and JPEG resu
       files.push(image.name);return Response.json({urls:{get:url.origin+'/v1/files/'+image.name}});
     }
     if(url.pathname==='/v1/predictions'){
+      generations++;
       assert.equal(options.headers.Model,'p-image-try-on');
       const {input}=JSON.parse(options.body);
       assert.ok(input.person_image.endsWith('/person.jpg'));assert.ok(input.garment_images[0].endsWith('/garment.jpg'));
+      predictionStarted.resolve();
+      await allowPrediction.promise;
       return Response.json({id:'test-job'});
     }
     if(url.pathname==='/v1/predictions/status/test-job')return Response.json({status:'succeeded',generation_url:'/v1/predictions/delivery/test/result.jpg'});
     assert.equal(url.pathname,'/v1/predictions/delivery/test/result.jpg');
     return new Response(garment,{headers:{'Content-Type':'image/jpeg'}});
   });
-  const start=await call('/api/try-on/me',{method:'POST',body:form('garment',garment)});
+  const generate = image => call('/api/try-on/me',{method:'POST',body:form('garment',image)});
+  const starting=generate(garment);
+  await Promise.race([predictionStarted.promise, starting.then(() => assert.fail('Prediction did not start.'))]);
+  try {
+    const duplicate = await generate(garment);
+    assert.equal(duplicate.status,409);
+    assert.equal((await duplicate.json()).code,'try_on_already_submitted');
+  } finally {
+    allowPrediction.resolve();
+  }
+  const start=await starting;
   assert.equal(start.status,200);
   assert.deepEqual(files.sort(),['garment.jpg','person.jpg']);
   const {id}=await start.json(),job='/api/try-on/'+id;
+  assert.deepEqual(await (await generate(garment)).json(),{id});
+  assert.equal((await generate(person)).status,429);
+  assert.equal(generations,1);
   assert.equal((await (await call(job)).json()).status,'succeeded');
   const result=await call(job+'/result');
   assert.equal(result.headers.get('Content-Type'),'image/jpeg');
   assert.equal((await result.arrayBuffer()).byteLength,garment.length);
   assert.equal((await call(job+'/result',{headers:{Cookie:''}})).status,401);
+});
+
+test('deletion ends all shopper sessions, removes try-on data and retries private photo cleanup', async () => {
+  const subject = 'delete-legacy-shopper';
+  const cookie = 'fc_session=delete-shopper';
+  const photo = 'photos/' + subject + '.jpg';
+  await env.DB.prepare('INSERT INTO users(id,apple_sub_hash,photo_key,email) VALUES(?,?,?,?)')
+    .bind(subject, 'legacy-apple-subject', photo, 'deletion-fixture@example.test').run();
+  for (const key of ['delete-shopper','delete-other-device']) {
+    await env.DB.prepare('INSERT INTO sessions VALUES(?,?,?,?)').bind(await digest(key),'google',subject,now()+60).run();
+  }
+  await env.DB.prepare('INSERT INTO grants VALUES(?,?,?,?,?,?)').bind('delete-grant','apple',subject,'challenge',now()+60,now()+60).run();
+  await env.DB.prepare('INSERT INTO predictions VALUES(?,?,?)').bind('delete-job',subject,'provider-job').run();
+  await env.DB.prepare('INSERT INTO try_on_attempts(id,account_id,fingerprint,started_at) VALUES(?,?,?,?)')
+    .bind('delete-job',subject,'private-fingerprint',now()).run();
+  await env.PHOTOS.put(photo, 'test photo');
+  const binding = {...env, PHOTOS: {delete: async () => { throw new Error('Fixture storage outage'); }}};
+  const remove = (id, headers={Cookie:cookie}) => worker.fetch(new Request('https://fashion.example/api/auth/me', {
+    method:'DELETE',headers,body:JSON.stringify({accountId:id}),
+  }),binding);
+  assert.equal((await remove(subject,{})).status,401);
+  assert.equal((await remove(subject,{Cookie:cookie,Origin:'https://unrelated.example'})).status,403);
+  assert.equal((await remove('someone-else')).status,409);
+
+  const accepted = await remove(subject);
+  assert.equal(accepted.status,202);
+  assert.deepEqual(await accepted.json(),{appleRevocation:'manual'});
+  assert.match(accepted.headers.get('Set-Cookie'), /^fc_session=;.*Max-Age=0/);
+  assert.equal((await route('/api/auth/me',{headers:{Cookie:'fc_session=delete-other-device'}})).status,401);
+  assert.equal(await env.DB.prepare('SELECT id FROM users WHERE id=?').bind(subject).first(),null);
+  assert.equal(await env.DB.prepare('SELECT id FROM predictions WHERE user_id=?').bind(subject).first(),null);
+  assert.equal(await env.DB.prepare('SELECT hash FROM grants WHERE subject=?').bind(subject).first(),null);
+  assert.deepEqual(await env.DB.prepare('SELECT account_id,fingerprint FROM try_on_attempts WHERE id=?').bind('delete-job').first(),
+    {account_id:null,fingerprint:null});
+  assert.ok(await env.PHOTOS.head(photo));
+  await env.DB.prepare('UPDATE account_deletions SET retry_at=0 WHERE account_id=?').bind(subject).run();
+  await worker.scheduled({},env);
+  assert.equal(await env.PHOTOS.head(photo),null);
+  assert.equal(await env.DB.prepare('SELECT account_id FROM account_deletions WHERE account_id=?').bind(subject).first(),null);
+});
+
+test('removing a saved photo keeps the shopper account', async () => {
+  const subject = 'photo-privacy-shopper';
+  const cookie = 'fc_session=photo-privacy';
+  const key = 'photos/' + subject + '.jpg';
+  await env.DB.prepare('INSERT INTO users(id,photo_key) VALUES(?,?)').bind(subject,key).run();
+  await env.DB.prepare('INSERT INTO sessions VALUES(?,?,?,?)').bind(await digest('photo-privacy'),'google',subject,now()+60).run();
+  await env.PHOTOS.put(key,'test photo');
+  const remove = id => route('/api/users/me/photo',{method:'DELETE',headers:{Cookie:cookie},body:JSON.stringify({accountId:id})});
+  assert.equal((await remove('different-user')).status,409);
+  assert.equal((await remove(subject)).status,204);
+  assert.equal(await env.PHOTOS.head(key),null);
+  assert.equal((await (await route('/api/auth/me',{headers:{Cookie:cookie}})).json()).hasPhoto,false);
+});
+
+test('the shared try-on budget allows only one reservation for the last slot', async () => {
+  const accounts = ['budget-shopper-one','budget-shopper-two'];
+  for (const account of accounts) await env.DB.prepare('INSERT INTO users(id) VALUES(?)').bind(account).run();
+  const used = await env.DB.prepare('SELECT COUNT(*) AS count FROM try_on_attempts WHERE counts_toward_limit=1').first();
+  const bindings = {...env, TRY_ON_TOTAL_LIMIT:String(used.count + 1)};
+  const results = await Promise.all(accounts.map(account =>
+    reserveTryOn(bindings, account, 'fixture-photo', new Blob(['fixture garment']))
+  ));
+  assert.equal(results.filter(result => result.id).length,1);
+  assert.equal(results.find(result => result.response)?.response.status,429);
 });
 
 test('a shopper can update only their own profile name', async () => {
@@ -288,7 +373,8 @@ test('Apple form callback verifies the signed identity and reuses the same shopp
   const appleOrigin = 'https://appleid.apple.com';
   const client = 'com.example.fashion.web';
   const bindings = {...env, AUTH_PUBLIC_ORIGIN:origin, APPLE_SERVICES_ID:client,
-    APPLE_TEAM_ID:'fixture-team', APPLE_KEY_ID:'fixture-signing-key', APPLE_PRIVATE_KEY:await exportPKCS8(signing.privateKey)};
+    APPLE_TEAM_ID:'fixture-team', APPLE_KEY_ID:'fixture-signing-key', APPLE_PRIVATE_KEY:await exportPKCS8(signing.privateKey),
+    APPLE_TOKEN_ENCRYPTION_KEY:'A'.repeat(43)};
   const call = (path, init) => worker.fetch(new Request(origin + path, init), bindings);
   const post = value => ({method:'POST', body:JSON.stringify(value)});
   const startPath = '/api/auth/sign-in/apple/start';
@@ -298,10 +384,19 @@ test('Apple form callback verifies the signed identity and reuses the same shopp
   assert.deepEqual(await (await call('/api/auth/providers')).json(), {apple:true});
   assert.equal((await call(startPath,post({platform:'native',returnTo:'https://other.example'}))).status, 400);
 
-  let nonce, codeExchanges = 0;
+  const refresh = 'fixture-apple-refresh-token';
+  let nonce, codeExchanges = 0, revocations = 0;
   t.mock.method(globalThis, 'fetch', async (address, init) => {
     assert.equal(init.redirect, 'manual');
     if (String(address) === appleOrigin + '/auth/keys') return Response.json({keys:[jwk]});
+    if (String(address) === appleOrigin + '/auth/revoke') {
+      const form = new URLSearchParams(init.body);
+      assert.equal(form.get('token'),refresh);
+      assert.equal(form.get('client_id'),client);
+      assert.equal(form.get('token_type_hint'),'refresh_token');
+      revocations++;
+      return new Response(null,{status:200});
+    }
     assert.equal(String(address), appleOrigin + '/auth/token');
     codeExchanges++;
     const form = new URLSearchParams(init.body);
@@ -316,7 +411,7 @@ test('Apple form callback verifies the signed identity and reuses the same shopp
     const idToken = await new SignJWT(claims)
       .setProtectedHeader({alg:'RS256', kid:jwk.kid}).setIssuer(appleOrigin)
       .setSubject('apple-fixture-subject').setAudience(client).setIssuedAt().setExpirationTime('5m').sign(apple.privateKey);
-    return Response.json({id_token:idToken});
+    return Response.json({id_token:idToken,refresh_token:codeExchanges===1 ? refresh : undefined});
   });
 
   async function begin(platform) {
@@ -379,6 +474,16 @@ test('Apple form callback verifies the signed identity and reuses the same shopp
 
   // Only the Apple callback accepts a cross-origin POST.
   assert.equal((await call('/api/auth/logout', {method:'POST', headers:{Origin:appleOrigin}})).status, 403);
+  const saved = await env.DB.prepare('SELECT apple_refresh_token FROM users WHERE id=?').bind(shopper.id).first();
+  assert.ok(saved.apple_refresh_token);
+  assert.ok(!saved.apple_refresh_token.includes(refresh));
+  const deleted = await call('/api/auth/me', {
+    method:'DELETE',headers:{Cookie:finish.headers.getSetCookie()[0].split(';')[0]},
+    body:JSON.stringify({accountId:shopper.id}),
+  });
+  assert.equal(deleted.status,202);
+  assert.deepEqual(await deleted.json(),{appleRevocation:'scheduled'});
+  assert.equal(revocations,1);
 });
 
 test('WhatsApp responses keep the code private and a failed delivery expires its challenge', async t => {

@@ -14,6 +14,7 @@ import { TryOnStudio } from './TryOnStudio';
 import { TryOnPreparation } from './TryOnPreparation';
 import { monogramPath } from '../mobile/src/brandIcon';
 import { primaryNavigation } from '../mobile/src/primaryNavigation';
+import { privacyPolicyPath } from '../mobile/src/core/profileOptions';
 import { visibleBadgeCount } from '../mobile/src/design';
 import { EditorialCover } from './EditorialCover';
 import { CatalogueBrowser, CatalogueDirectory } from './CatalogueBrowser';
@@ -253,6 +254,7 @@ function AppShell({ marketplace, route, brandId, brandName, cartQuantity, childr
             <BrandLink global href="#/brands">Brands</BrandLink>
             <BrandLink href="#/saved" aria-current={route === '/saved' ? 'page' : undefined}>Saved</BrandLink>
             <BrandLink href="#/orders">Orders</BrandLink>
+            <a href={privacyPolicyPath}>Privacy policy</a>
             {!marketplace && <BrandLink href="#/merchant">Demo stores</BrandLink>}
           </nav>
           <small>Check out with each merchant for their payment methods and delivery options.{!marketplace && ' Mock Shop collections are for preview.'}</small>
