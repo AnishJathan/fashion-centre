@@ -51,7 +51,7 @@ function ActivePersonalProfile({ navigate }: Props) {
     setPhase("loading");
     if (foreground) {
       void verifyProfileAccount(
-        () => apiFetch("/api/auth/me", { signal: abort.signal, cache: "no-store" }),
+        () => apiFetch("/api/auth/me?include=contact", { signal: abort.signal, cache: "no-store" }),
         () => !abort.signal.aborted,
       ).then((result) => {
         if (abort.signal.aborted) return;

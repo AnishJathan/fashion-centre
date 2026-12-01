@@ -128,21 +128,21 @@ public class AuthController {
 
     @GetMapping("/me")
     public ResponseEntity<Map<String, Object>> me(
-            @CookieValue(name = SESSION_COOKIE, required = false) String token) {
-
+            @CookieValue(name = SESSION_COOKIE, required = false) String token,
+            @RequestParam(name = "include", required = false) String include) {
         User user = auth.currentUser(token)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.UNAUTHORIZED, "Not signed in."));
-
-        return ResponseEntity.ok()
-                .cacheControl(CacheControl.noStore())
-                .body(Map.of(
-                        "id", user.getId(),
-                        "phone", user.getPhoneNumber() == null
-                                ? "" : mask(user.getPhoneNumber()),
-                        "hasPhoto", user.getPhotoPublicId() != null,
-                        "firstName", user.getFirstName() == null
-                                ? "" : user.getFirstName()));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not signed in."));
+        String phone = user.getPhoneNumber();
+        Map<String, Object> body = new LinkedHashMap<>(Map.of(
+                "id", user.getId(),
+                "phone", phone == null ? "" : mask(phone),
+                "hasPhoto", user.getPhotoPublicId() != null,
+                "firstName", user.getFirstName() == null ? "" : user.getFirstName()));
+        if ("contact".equals(include)) {
+            body.put("phoneNumber", phone == null ? "" : phone);
+            body.put("email", user.getEmail() == null ? "" : user.getEmail());
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 
     private static ResponseCookie cookie(String value, Duration maxAge) {

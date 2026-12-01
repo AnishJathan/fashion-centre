@@ -15,7 +15,7 @@ export function ProfileAccount() {
     const controller = new AbortController();
     async function read() {
       try {
-        const response = await fetch('/api/auth/me',{credentials:'include',cache:'no-store',signal:controller.signal});
+        const response = await fetch('/api/auth/me?include=contact',{credentials:'include',cache:'no-store',signal:controller.signal});
         if(controller.signal.aborted) return;
         if(response.status===401) { setAccount(null); setPhase('guest'); return; }
         const user = response.ok && parseProfileAccount(await response.json());
@@ -45,7 +45,11 @@ export function ProfileAccount() {
     <p className="eyebrow">ACCOUNT</p>
     <h2>{account?.firstName || (phase==='guest'?'Welcome to Fashion Centre':'Your account')}</h2>
     {account ? <>
-      <p>{account.phone || 'Signed in'} · {account.hasPhoto?'Try-on photo saved':'Add your try-on photo'}</p>
+      <dl className="profile-contact">
+        <div><dt>Phone number</dt><dd>{account.phoneNumber || account.phone || 'Not provided'}</dd></div>
+        <div><dt>Email</dt><dd>{account.email || 'Not provided'}</dd></div>
+      </dl>
+      <p>{account.hasPhoto?'Try-on photo saved':'Add your try-on photo'}</p>
       {editing ? <form onSubmit={e=>{e.preventDefault();void act('save');}}>
         <label>Profile name<input autoComplete="given-name" maxLength={80} required value={name} onChange={e=>setName(e.target.value)}/></label>
         <div className="profile-actions"><button className="primary" disabled={busy || !name.trim()}>Save name</button>

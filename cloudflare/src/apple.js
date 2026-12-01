@@ -1,4 +1,5 @@
 import {createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT} from 'jose';
+import {verifiedEmail} from './account.js';
 import {digest, now} from './http.js';
 
 export const appleIssuer = 'https://appleid.apple.com';
@@ -57,8 +58,8 @@ export async function exchangeApple(env, params, binding, callback) {
 
   // Apple identities remain distinct from Google and phone identities.
   const user = await env.DB.prepare(
-    'INSERT INTO users(id,apple_sub_hash,first_name) VALUES(?,?,?) ' +
-    'ON CONFLICT(apple_sub_hash) DO UPDATE SET apple_sub_hash=excluded.apple_sub_hash RETURNING id'
-  ).bind(crypto.randomUUID(), await digest(payload.sub), firstName(params)).first();
+    'INSERT INTO users(id,apple_sub_hash,first_name,email) VALUES(?,?,?,?) ' +
+    'ON CONFLICT(apple_sub_hash) DO UPDATE SET email=COALESCE(excluded.email,users.email) RETURNING id'
+  ).bind(crypto.randomUUID(), await digest(payload.sub), firstName(params), verifiedEmail(payload)).first();
   return {subject: user.id, expires: now() + 2592000};
 }

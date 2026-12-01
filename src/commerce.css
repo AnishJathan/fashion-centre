@@ -48,6 +48,9 @@
 .cart-line > div:first-child img { width: 72px; height: 92px; object-fit: cover; background: var(--tint); }
 
 .profile-account h2,.profile-account .eyebrow { margin-bottom: var(--compactGap); }
+.profile-contact { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: var(--gap); margin-block: var(--gap); }
+.profile-contact dt { font-size: .85rem; color: var(--muted); }
+.profile-contact dd { margin: 0; overflow-wrap: anywhere; }
 .profile-actions,.profile-store { display: flex; gap: var(--compactGap) var(--gap); align-items: center; flex-wrap: wrap; }
 .profile-actions { margin-block: var(--compactGap); }
 .profile-store { justify-content: space-between; border-bottom: 1px solid var(--line); margin-bottom: var(--compactGap); }

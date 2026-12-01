@@ -1,4 +1,5 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
+import {verifiedEmail} from './account.js';
 import {appleConfigured, appleIssuer, exchangeApple} from './apple.js';
 import {body,bytes,cookie,digest,fail,identity,input,json,now,random,readCookie,session,shopPattern,validMac} from './http.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
@@ -39,7 +40,10 @@ async function exchange(env,p,flow,params,key,callback) {
       throw new GoogleFailure(code);
     });
     if(payload.nonce!==await digest('nonce:'+key)||!payload.sub||((payload.azp||Array.isArray(payload.aud)&&payload.aud.length>1)&&payload.azp!==env.GOOGLE_CLIENT_ID))throw new GoogleFailure('identity_binding');
-    const user=await env.DB.prepare('INSERT INTO users(id,google_sub,first_name) VALUES(?,?,?) ON CONFLICT(google_sub) DO UPDATE SET google_sub=excluded.google_sub RETURNING id').bind(crypto.randomUUID(),payload.sub,String(payload.given_name||'').slice(0,80)).first();
+    const user=await env.DB.prepare(
+      'INSERT INTO users(id,google_sub,first_name,email) VALUES(?,?,?,?) ' +
+      'ON CONFLICT(google_sub) DO UPDATE SET email=COALESCE(excluded.email,users.email) RETURNING id',
+    ).bind(crypto.randomUUID(),payload.sub,String(payload.given_name||'').slice(0,80),verifiedEmail(payload)).first();
     return {subject:user.id,expires:now()+2592000};
   }
   if(p==='apple')return exchangeApple(env,params,key,callback);
@@ -93,8 +97,8 @@ export async function oauth(req,env,p,action) {
     if(shopify)Object.assign(params,{scope:'read_products','grant_options[]':'per-user'});
     else{
       Object.assign(params,{response_type:'code',nonce:await digest('nonce:'+key)});
-      if(apple)Object.assign(params,{scope:'name',response_mode:'form_post'});
-      else Object.assign(params,{scope:'openid profile',code_challenge_method:'S256',code_challenge:await digest(key)});
+      if(apple)Object.assign(params,{scope:'name email',response_mode:'form_post'});
+      else Object.assign(params,{scope:'openid profile email',code_challenge_method:'S256',code_challenge:await digest(key)});
     }
     dest.search=new URLSearchParams(params).toString();
     return redirect(dest,[bindingCookie(p,'fc_bind_'+state.slice(0,16),key,600)]);

@@ -36,4 +36,4 @@ The studio shows up to 16 recently opened products and stores in each browser or
 
 ## Shopper profile
 
-Profile brings together the shopper’s account, shopping shortcuts, try-on photo, followed stores, preferences and help. Name edits go to the signed-in account. Local orders, bags, follows, preferences and backups use device storage. Store checkouts collect delivery addresses and payment details. The shared FAQ lives in `mobile/src/core/profileOptions.ts`.
+Profile brings together the shopper’s account, shopping shortcuts, try-on photo, followed stores, preferences and help. Account shows the shopper’s name, phone number and email. It uses the contact details available from sign-in and labels missing fields **Not provided**. Name edits go to the signed-in account. Local orders, bags, follows, preferences and backups use device storage. Store checkouts collect delivery addresses and payment details. The shared FAQ lives in `mobile/src/core/profileOptions.ts`.

@@ -35,7 +35,7 @@ class ProviderExchangeTest {
     final MockRestServiceServer provider = MockRestServiceServer.bindTo(http).build();
     final KeyPair keys = rsa();
     final SignInProviders client = new SignInProviders("https://fashion.example", "google-id", KEY, "shop-id", KEY,
-            http.build(), NimbusJwtDecoder.withPublicKey((RSAPublicKey) keys.getPublic()).build());
+            null, http.build(), NimbusJwtDecoder.withPublicKey((RSAPublicKey) keys.getPublic()).build());
 
     static KeyPair rsa() {
         try { var generator = KeyPairGenerator.getInstance("RSA"); generator.initialize(2048); return generator.generateKeyPair(); }
@@ -44,7 +44,8 @@ class ProviderExchangeTest {
 
     private String token(String audience, String nonce, KeyPair signer) throws Exception {
         var claims = new JWTClaimsSet.Builder().issuer("https://accounts.google.com").audience(audience).subject("stable-subject")
-                .claim("given_name","Ada").claim("nonce",nonce).issueTime(new Date())
+                .claim("given_name","Ada").claim("email","ada@example.test")
+                .claim("email_verified",true).claim("nonce",nonce).issueTime(new Date())
                 .expirationTime(Date.from(Instant.now().plusSeconds(300))).build();
         var jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), claims);
         jwt.sign(new RSASSASigner(signer.getPrivate()));
@@ -62,7 +63,7 @@ class ProviderExchangeTest {
                     .andRespond(withSuccess("{\"id_token\":\""+jwt+"\"}", MediaType.APPLICATION_JSON));
         }
         Map<String,String> params = Map.of("code","sample-code");
-        assertThat(client.exchange("google",null,params,BROWSER)).isEqualTo(new SignInProviders.Identity("stable-subject","Ada",null));
+        assertThat(client.exchange("google",null,params,BROWSER)).isEqualTo(new SignInProviders.Identity("stable-subject","Ada",null,"ada@example.test"));
         for (int i=1; i<tokens.size(); i++)
             assertThatThrownBy(() -> client.exchange("google", null, params, BROWSER)).isInstanceOf(RuntimeException.class);
         provider.verify();
@@ -94,7 +95,7 @@ class ProviderExchangeTest {
     }
 
     @Test void providersWithoutCredentialsAreUnavailable() {
-        var empty = new SignInProviders("", "", "", "", "");
+        var empty = new SignInProviders("", "", "", "", "", null);
         assertThatThrownBy(() -> empty.origin("google")).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode().value()).isEqualTo(503));
         assertThatThrownBy(() -> empty.origin("shopify")).isInstanceOfSatisfying(ResponseStatusException.class,

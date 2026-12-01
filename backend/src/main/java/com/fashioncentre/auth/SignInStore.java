@@ -73,9 +73,9 @@ class SignInStore {
     String grant(Flow flow, SignInProviders.Identity identity) {
         String grant = token();
         db.update("""
-                UPDATE provider_sign_ins SET grant_hash = ?, subject = ?, first_name = ?, identity_expires = ?, expires_at = ?
+                UPDATE provider_sign_ins SET grant_hash = ?, subject = ?, first_name = ?, email = ?, identity_expires = ?, expires_at = ?
                 WHERE state_hash = ?
-                """, AuthService.sha256(grant), identity.subject(), identity.firstName(),
+                """, AuthService.sha256(grant), identity.subject(), identity.firstName(), identity.email(),
                 identity.expires() == null ? null : timestamp(identity.expires()), timestamp(Instant.now().plusSeconds(90)), flow.stateHash());
         return grant;
     }
@@ -90,12 +90,12 @@ class SignInStore {
         String hash = AuthService.sha256(grant);
         record Authorized(String shop, SignInProviders.Identity identity) {}
         var identity = db.query("""
-                SELECT shop, subject, first_name, identity_expires FROM provider_sign_ins
+                SELECT shop, subject, first_name, email, identity_expires FROM provider_sign_ins
                 WHERE grant_hash = ? AND provider = ? AND challenge = ? AND expires_at > ? FOR UPDATE
                 """, (row, i) -> {
                     Timestamp expires = row.getTimestamp("identity_expires");
                     return new Authorized(row.getString("shop"), new SignInProviders.Identity(row.getString("subject"),
-                            row.getString("first_name"), expires == null ? null : expires.toInstant()));
+                            row.getString("first_name"), expires == null ? null : expires.toInstant(), row.getString("email")));
                 }, hash, provider, challenge(verifier), timestamp(Instant.now())).stream().findFirst().orElseThrow(SignInStore::invalid);
         db.update("DELETE FROM provider_sign_ins WHERE grant_hash = ?", hash);
         return session(provider, identity.shop(), identity.identity());
@@ -103,8 +103,9 @@ class SignInStore {
 
     @Transactional
     public Session session(String provider, String shop, SignInProviders.Identity identity) {
-        if ("google".equals(provider)) {
-            return new Session(AuthController.SESSION_COOKIE, accounts.googleSession(identity.subject(), identity.firstName()), AuthService.SESSION_TTL);
+        if ("google".equals(provider) || "apple".equals(provider)) {
+            String token = accounts.shopperSession(provider, identity.subject(), identity.firstName(), identity.email());
+            return new Session(AuthController.SESSION_COOKIE, token, AuthService.SESSION_TTL);
         }
         Duration ttl = Duration.between(Instant.now(), identity.expires());
         if (ttl.isNegative() || ttl.isZero()) throw invalid();

@@ -2,7 +2,7 @@ name: Verify Fashion Centre
 on:
   pull_request:
   push:
-    branches: [main, feature/shopify-foundation]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

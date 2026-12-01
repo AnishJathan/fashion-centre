@@ -39,6 +39,8 @@ export function ProfileOptions({account, navigate, refresh}: {
       {editing && <SettingsContent><Field label="Profile name" value={name} onChangeText={setName} maxLength={80} autoComplete="given-name"/>
         <Button label="Save name" disabled={busy || !name.trim()} onPress={()=>void update('save')}/>
         <Button secondary label="Cancel" disabled={busy} onPress={()=>setEditing(false)}/></SettingsContent>}
+      <SettingsDivider/><SettingsRow label="Phone number" detail={account.phoneNumber || account.phone || 'Not provided'}/>
+      <SettingsDivider/><SettingsRow label="Email" detail={account.email || 'Not provided'}/>
       <SettingsDivider/><SettingsRow icon="camera" label={account.hasPhoto?'Manage try-on photo':'Add try-on photo'} onPress={()=>navigate({name:'login'})}/>
       <SettingsDivider/><SettingsRow label="Sign out" busy={busy} onPress={()=>void update('logout')}/>
       {!!error && <Status error message={error}/>}

@@ -1,6 +1,6 @@
 import { validJobId } from "./photo/jobs.ts";
 
-export type ProfileAccount = { id: string; firstName: string; phone: string; hasPhoto?: boolean };
+export type ProfileAccount = { id: string; firstName: string; phone: string; phoneNumber?: string; email?: string; hasPhoto?: boolean };
 export type SessionLook = {
   jobId: string;
   productId: string;
@@ -15,12 +15,16 @@ export function parseProfileAccount(value: unknown): ProfileAccount | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const account = value as Record<string, unknown>;
   if (typeof account.id !== "string" || !/^[-a-zA-Z0-9_]{1,200}$/.test(account.id)) return null;
+  const email = typeof account.email === "string" ? account.email.trim() : "";
   return {
     id: account.id,
     ...(typeof account.hasPhoto === "boolean" ? { hasPhoto: account.hasPhoto } : {}),
     firstName: typeof account.firstName === "string" ? account.firstName.trim().slice(0, 80) : "",
-    // The auth endpoint returns a masked number. Never derive identity from a submitted OTP/phone.
+    // Keep the masked value for account summaries and older backends.
     phone: typeof account.phone === "string" && account.phone.includes("•") ? account.phone.slice(0, 50) : "",
+    ...(typeof account.phoneNumber === "string" && /^\+[1-9]\d{7,14}$/.test(account.phoneNumber)
+      ? { phoneNumber: account.phoneNumber } : {}),
+    ...(email.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(email) ? { email } : {}),
   };
 }
 

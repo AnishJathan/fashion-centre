@@ -120,8 +120,9 @@ test('Google native callback exchanges the code, verifies identity and creates a
   assert.equal(new URL(start.url).searchParams.get('return'), appReturn);
   const browser = await worker.fetch(new Request(start.url), bindings);
   const google = new URL(browser.headers.get('Location'));
+  assert.equal(google.searchParams.get('scope'), 'openid profile email');
   const binding = browser.headers.getSetCookie()[0].split(';')[0];
-  const idToken = await new SignJWT({nonce:google.searchParams.get('nonce')})
+  const idToken = await new SignJWT({nonce:google.searchParams.get('nonce'),email:'google@example.test',email_verified:true})
     .setProtectedHeader({alg:'RS256', kid:jwk.kid}).setIssuer('https://accounts.google.com')
     .setSubject('fixture-subject').setAudience(client).setExpirationTime('5m').sign(privateKey);
   t.mock.method(globalThis, 'fetch', async (address, init) => {
@@ -139,8 +140,9 @@ test('Google native callback exchanges the code, verifies identity and creates a
   assert.equal(returned.protocol + '//' + returned.host + returned.pathname, 'fashioncentre://auth/complete');
   const finish = await call('/api/auth/sign-in/google/finish', post({grant:returned.searchParams.get('grant'), verifier:start.verifier}));
   assert.equal(finish.status, 204);
-  const account = await call('/api/auth/me', {headers:{Cookie:finish.headers.getSetCookie()[0].split(';')[0]}});
+  const account = await call('/api/auth/me?include=contact', {headers:{Cookie:finish.headers.getSetCookie()[0].split(';')[0]}});
   assert.equal(account.status, 200);
+  assert.equal((await account.json()).email, 'google@example.test');
 });
 
 test('account photo upload converts PNG to a private JPEG and isolates shoppers', async () => {
@@ -235,6 +237,24 @@ test('a shopper can update only their own profile name', async () => {
   assert.equal((await (await route('/api/auth/me',{headers})).json()).firstName,'Alex');
 });
 
+test('full contact details are scoped to the authenticated shopper and omitted from session checks', async () => {
+  await env.DB.prepare('INSERT INTO users(id,phone,email) VALUES(?,?,?)')
+    .bind('phone-shopper','+12025550123','shopper@example.test').run();
+  await env.DB.prepare('INSERT INTO sessions VALUES(?,?,?,?)')
+    .bind(await digest('contact-session'),'google','phone-shopper',now()+120).run();
+  const headers = {Cookie:'fc_session=contact-session'};
+  const summary = await (await route('/api/auth/me',{headers})).json();
+  assert.equal(summary.phone,'•••• 123');
+  assert.equal(summary.phoneNumber,undefined);
+  assert.equal(summary.email,undefined);
+  const profile = await route('/api/auth/me?include=contact',{headers});
+  assert.equal(profile.headers.get('Cache-Control'),'no-store');
+  const shopper = await profile.json();
+  assert.equal(shopper.phoneNumber,'+12025550123');
+  assert.equal(shopper.email,'shopper@example.test');
+  assert.equal((await route('/api/auth/me?include=contact')).status,401);
+});
+
 test('Apple form callback verifies the signed identity and reuses the same shopper account', async t => {
   const {generateKeyPair, exportJWK, exportPKCS8, jwtVerify, SignJWT} = await import('jose');
   const signing = await generateKeyPair('ES256', {extractable:true});
@@ -266,7 +286,10 @@ test('Apple form callback verifies the signed identity and reuses the same shopp
       issuer:bindings.APPLE_TEAM_ID, audience:appleOrigin, subject:client, algorithms:['ES256'],
     });
     assert.equal(protectedHeader.kid, bindings.APPLE_KEY_ID);
-    const idToken = await new SignJWT({nonce})
+    const claims = codeExchanges === 1
+      ? {nonce,email:'apple@example.test',email_verified:'true'}
+      : {nonce,email:'unverified@example.test',email_verified:'false'};
+    const idToken = await new SignJWT(claims)
       .setProtectedHeader({alg:'RS256', kid:jwk.kid}).setIssuer(appleOrigin)
       .setSubject('apple-fixture-subject').setAudience(client).setIssuedAt().setExpirationTime('5m').sign(apple.privateKey);
     return Response.json({id_token:idToken});
@@ -278,6 +301,7 @@ test('Apple form callback verifies the signed identity and reuses the same shopp
     const url = new URL(browser.headers.get('Location'));
     assert.equal(url.origin, appleOrigin);
     assert.equal(url.searchParams.get('response_mode'), 'form_post');
+    assert.equal(url.searchParams.get('scope'), 'name email');
     assert.equal(url.searchParams.get('redirect_uri'), origin + callbackPath);
     const [cookie] = browser.headers.getSetCookie();
     assert.match(cookie, /HttpOnly; SameSite=None/);
@@ -301,18 +325,20 @@ test('Apple form callback verifies the signed identity and reuses the same shopp
   const finish = await call('/api/auth/sign-in/apple/finish', proof);
   assert.equal(finish.status, 204);
   assert.equal((await call('/api/auth/sign-in/apple/finish', proof)).status, 400);
-  const account = cookie => call('/api/auth/me', {headers:{Cookie:cookie}});
+  const account = cookie => call('/api/auth/me?include=contact', {headers:{Cookie:cookie}});
   const shopper = await (await account(finish.headers.getSetCookie()[0].split(';')[0])).json();
   assert.equal(shopper.firstName, 'Taylor');
+  assert.equal(shopper.email, 'apple@example.test');
   await env.DB.prepare('UPDATE users SET photo_key=? WHERE id=?').bind('legacy-photo', shopper.id).run();
 
   const web = await begin('web');
   nonce = web.nonce;
   const returning = await submit(web, {code:'returning-fixture-code'});
   const cookie = returning.headers.getSetCookie()[1].split(';')[0];
-  const reused = await (await account(cookie)).json();
-  assert.equal(reused.id, shopper.id);
-  assert.equal(reused.hasPhoto, true);
+  const existing = await (await account(cookie)).json();
+  assert.equal(existing.id, shopper.id);
+  assert.equal(existing.hasPhoto, true);
+  assert.equal(existing.email, 'apple@example.test');
   assert.equal((await call('/api/auth/logout', {method:'POST', headers:{Cookie:cookie}})).status, 204);
   assert.equal((await account(cookie)).status, 401);
 
