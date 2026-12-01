@@ -1,5 +1,10 @@
 import {bytes,digest,fail,identity,input,json,now,session} from './http.js';
 const validPhone=/^\+[1-9]\d{7,14}$/;
+export function verifiedEmail(payload) {
+  const {email, email_verified: verified} = payload;
+  if (verified !== true && verified !== 'true') return null;
+  return typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
+}
 async function otpDigest(env,phone,code){
   const k=await crypto.subtle.importKey('raw',bytes(env.OTP_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
   return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',k,bytes(phone+':'+code))),v=>v.toString(16).padStart(2,'0')).join('');
@@ -16,9 +21,13 @@ export async function account(req,env,path){
     return json({firstName:name});
   }
   if(path==='/api/auth/me'&&req.method==='GET'){
-    const id=await identity(req,env,'google'),u=await env.DB.prepare('SELECT first_name,phone,photo_key FROM users WHERE id=?').bind(id).first();
+    const id=await identity(req,env,'google'),u=await env.DB.prepare('SELECT first_name,phone,photo_key,email FROM users WHERE id=?').bind(id).first();
     if(!u)fail(401,'Sign in again.');
-    return json({id,firstName:u.first_name,phone:u.phone?'•••• '+u.phone.slice(-3):'',hasPhoto:!!u.photo_key});
+    const includeContact = new URL(req.url).searchParams.get('include') === 'contact';
+    return json({
+      id, firstName:u.first_name, phone:u.phone?'•••• '+u.phone.slice(-3):'', hasPhoto:!!u.photo_key,
+      ...(includeContact ? {phoneNumber:u.phone || '', email:u.email || ''} : {}),
+    });
   }
   if(req.method!=='POST'||!['/api/auth/request-code','/api/auth/verify-code'].includes(path))fail(404,'Unknown account action.');
   if(!env.OTP_SECRET||!env.WHATSAPP_TOKEN||!env.WHATSAPP_PHONE_ID||!env.WHATSAPP_TEMPLATE)fail(503,'WhatsApp delivery is unavailable.');

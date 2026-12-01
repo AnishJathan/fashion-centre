@@ -109,10 +109,21 @@ public class AuthService {
     }
 
     @Transactional
-    public String googleSession(String subject, String firstName) {
+    public String shopperSession(String provider, String subject, String firstName, String email) {
         String hash = sha256(subject);
-        users.ensureGoogleUser(java.util.UUID.randomUUID().toString(), hash, firstName);
-        return createSession(users.findByGoogleSubjectHash(hash).orElseThrow(), Instant.now());
+        String id = java.util.UUID.randomUUID().toString();
+        User user = switch (provider) {
+            case "google" -> {
+                users.ensureGoogleUser(id, hash, firstName, email);
+                yield users.findByGoogleSubjectHash(hash).orElseThrow();
+            }
+            case "apple" -> {
+                users.ensureAppleUser(id, hash, firstName, email);
+                yield users.findByAppleSubjectHash(hash).orElseThrow();
+            }
+            default -> throw SignInStore.invalid();
+        };
+        return createSession(user, Instant.now());
     }
 
     private String createSession(User user, Instant now) {

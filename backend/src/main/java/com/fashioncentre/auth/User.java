@@ -18,6 +18,10 @@ public class User {
     private String phoneNumber;
     @Column(unique = true, length = 64)
     private String googleSubjectHash;
+    @Column(unique = true, length = 64)
+    private String appleSubjectHash;
+    @Column(length = 254)
+    private String email;
     private String firstName;
     private String lastName;
     private String photoPublicId;

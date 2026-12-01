@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS provider_sign_ins (
     grant_hash VARCHAR(64) UNIQUE,
     subject VARCHAR(255),
     first_name VARCHAR(80),
+    email VARCHAR(254),
     identity_expires TIMESTAMP(6),
     expires_at TIMESTAMP(6) NOT NULL
 );

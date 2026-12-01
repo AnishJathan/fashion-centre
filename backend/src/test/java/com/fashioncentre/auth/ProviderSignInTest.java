@@ -65,7 +65,13 @@ class ProviderSignInTest {
         Cookie binding = response.getCookies()[0];
         assertThat(binding.isHttpOnly()).isTrue();
         assertThat(binding.getSecure()).isTrue();
-        assertThat(location.getHost()).isEqualTo(provider.equals("google") ? "accounts.google.com" : SHOP);
+        String host = switch (provider) {
+            case "google" -> "accounts.google.com";
+            case "apple" -> "appleid.apple.com";
+            default -> SHOP;
+        };
+        assertThat(location.getHost()).isEqualTo(host);
+        if (provider.equals("apple")) assertThat(response.getHeader("Set-Cookie")).contains("SameSite=None");
         return new Flow(provider, data.path("verifier").asText(null), location.getQueryParams().getFirst("state"), binding);
     }
 
@@ -75,7 +81,7 @@ class ProviderSignInTest {
     }
 
     @Test void googleWebUsesVerifiedSubjectForReturningShoppersAndRevokesSessionOnLogout() throws Exception {
-        doReturn(new SignInProviders.Identity("fixture-sub", "Sam", null)).when(providers).exchange(eq("google"), isNull(), anyMap(), anyString());
+        doReturn(new SignInProviders.Identity("fixture-sub", "Sam", null, "sam@example.test")).when(providers).exchange(eq("google"), isNull(), anyMap(), anyString());
         String id = null;
         for (int visit = 0; visit < 2; visit++) {
             var flow = begin("google", "web");
@@ -88,6 +94,8 @@ class ProviderSignInTest {
             String currentId = json.readTree(me.getContentAsString()).get("id").asText();
             if (visit == 0) id = currentId;
             assertThat(currentId).isEqualTo(id);
+            mvc.perform(get("/api/auth/me").param("include","contact").cookie(session))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.email").value("sam@example.test"));
             mvc.perform(get(BASE+"shopify/me").cookie(session)).andExpect(status().isUnauthorized());
             mvc.perform(post("/api/auth/logout").cookie(session)).andExpect(status().isNoContent());
             mvc.perform(get("/api/auth/me").cookie(session)).andExpect(status().isUnauthorized());
@@ -96,7 +104,7 @@ class ProviderSignInTest {
 
     @Test void nativeMerchantRequiresBothOneTimeProofsAndGetsOnlyTheVerifiedStoreSession() throws Exception {
         var flow = begin("shopify", "native");
-        doReturn(new SignInProviders.Identity("42", null, Instant.now().plusSeconds(900)))
+        doReturn(new SignInProviders.Identity("42", null, Instant.now().plusSeconds(900), null))
                 .when(providers).exchange(eq("shopify"),eq(SHOP),anyMap(),anyString());
         mvc.perform(get(BASE+"shopify/callback").param("state",flow.state()).param("code","fixture")).andExpect(status().isBadRequest());
         var response = callback(flow);
@@ -117,6 +125,36 @@ class ProviderSignInTest {
         mvc.perform(get("/api/auth/me").cookie(session)).andExpect(status().isUnauthorized());
         mvc.perform(post(BASE+"shopify/logout").cookie(session)).andExpect(status().isNoContent());
         mvc.perform(get(BASE+"shopify/me").cookie(session)).andExpect(status().isUnauthorized());
+    }
+
+    @Test void appleFormPostWithABoundStateCreatesAShopperSession() throws Exception {
+        mvc.perform(get("/api/auth/providers")).andExpect(status().isOk()).andExpect(jsonPath("$.apple").value(false));
+        mvc.perform(post(BASE+"apple/start").contentType("application/json").content("{\"platform\":\"web\"}"))
+                .andExpect(status().isServiceUnavailable());
+        doReturn("https://fashion.example").when(providers).origin("apple");
+        org.mockito.Mockito.doAnswer(call -> URI.create("https://appleid.apple.com/auth/authorize?state=" + call.getArgument(2)))
+                .when(providers).authorization(eq("apple"),isNull(),anyString(),anyString());
+        doReturn(new SignInProviders.Identity("fixture-sub", "Taylor", null, "apple@example.test"))
+                .when(providers).exchange(eq("apple"),isNull(),anyMap(),anyString());
+
+        var flow = begin("apple", "native");
+        mvc.perform(get(BASE+"apple/callback").param("state",flow.state()).cookie(flow.binding()))
+                .andExpect(status().isMethodNotAllowed());
+        mvc.perform(post(BASE+"apple/callback").contentType("application/x-www-form-urlencoded")
+                .param("state",flow.state()).param("code","fixture-code")).andExpect(status().isBadRequest());
+        var callback = mvc.perform(post(BASE+"apple/callback").contentType("application/x-www-form-urlencoded")
+                .param("state",flow.state()).param("code","fixture-code").cookie(flow.binding()))
+                .andExpect(status().isSeeOther()).andReturn().getResponse();
+        String grant = UriComponentsBuilder.fromUriString(callback.getRedirectedUrl()).build()
+                .getQueryParams().getFirst("grant");
+        var data = json.writeValueAsString(Map.of("grant",grant,"verifier",flow.verifier()));
+        Cookie session = mvc.perform(post(BASE+"apple/finish").contentType("application/json").content(data))
+                .andExpect(status().isNoContent()).andReturn().getResponse().getCookie(AuthController.SESSION_COOKIE);
+        mvc.perform(get("/api/auth/me").param("include","contact").cookie(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.firstName").value("Taylor"))
+                .andExpect(jsonPath("$.email").value("apple@example.test"));
+        mvc.perform(post("/api/auth/logout").cookie(session)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/auth/me").cookie(session)).andExpect(status().isUnauthorized());
     }
 
     @Test void cancellationReturnsToTheInitiatingClientAndBadStoreIsRejected() throws Exception {

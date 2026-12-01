@@ -11,6 +11,16 @@ test("identity uses only authenticated response fields and does not invent a nam
   for (const value of [null, [], {}, { id: "../../x" }, { id: 123 }]) assert.equal(parseProfileAccount(value), null);
 });
 
+test("account contact details accept the explicit profile fields and preserve older masked responses", () => {
+  assert.deepEqual(parseProfileAccount({
+    id: "shopper", firstName: "Taylor", phone: "•••• 123", phoneNumber: "+12025550123", email: "taylor@example.test",
+  }), {
+    id: "shopper", firstName: "Taylor", phone: "•••• 123", phoneNumber: "+12025550123", email: "taylor@example.test",
+  });
+  assert.deepEqual(parseProfileAccount({ id: "older", phone: "•••• 123", phoneNumber: "not-a-number", email: "invalid" }),
+    { id: "older", firstName: "", phone: "•••• 123" });
+});
+
 test("session records are bounded, deduplicated, copied, and whitelist metadata only", () => {
   const session = createTryOnSession();
   const ticket = session.bind("a");

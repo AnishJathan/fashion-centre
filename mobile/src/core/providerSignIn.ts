@@ -11,7 +11,7 @@ export async function beginSignIn(send: Transport, origin: string, platform: "we
   let response: Response;
   try {
     response = await send(base + provider + "/start", {method: "POST", headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({platform, shop}), credentials: "include"});
+      body: JSON.stringify({platform, shop, returnTo: platform === "native" ? appReturn : undefined}), credentials: "include"});
   } catch { throw new Error("Couldn’t reach Fashion Centre. Check your connection and try again."); }
   if (response.status === 503 || response.status === 404)
     throw new Error(`${name} sign-in is unavailable on this server. Please try again later.`);
@@ -20,7 +20,10 @@ export async function beginSignIn(send: Transport, origin: string, platform: "we
   let target: URL;
   try { target = new URL(data?.url); }
   catch { throw new Error("Fashion Centre returned an invalid sign-in address. Please try again."); }
-  if (target.origin !== origin || target.pathname !== base + provider + "/browser" || target.username || target.password ||
+  const returned = target.searchParams.get("return");
+  // Older releases use the canonical callback without echoing it in the start response.
+  if ((returned !== null && (platform !== "native" || returned !== appReturn)) ||
+      target.origin !== origin || target.pathname !== base + provider + "/browser" || target.username || target.password ||
       target.searchParams.get("platform") !== platform || (platform === "native" && (typeof data.verifier !== "string" || !token.test(data.verifier))))
     throw new Error("The sign-in address doesn’t match this Fashion Centre server.");
   return {url: target.href, verifier: data.verifier as string | undefined};

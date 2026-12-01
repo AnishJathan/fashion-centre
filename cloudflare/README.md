@@ -28,6 +28,8 @@ For deployment, verify the team identity with `npx wrangler whoami`, apply pendi
 
 ## Verification
 
+The Account screen requests contact details through authenticated `GET /api/auth/me?include=contact`. WhatsApp sign-in supplies the phone number. Google and Apple sign-in can supply a verified email from their signed identity tokens. Existing accounts collect a verified email on their next provider sign-in. Regular session checks return the masked phone summary.
+
 Check /api/integrations/shopify/status for the public directory and /api/merchant/shopify/readiness for provider configuration. An anonymous request to /api/auth/me returns 401. Worker tests run against ephemeral local D1. They verify publication, basket isolation, signed Apple and Google identity exchange, private photo upload, and try-on result ownership. A live installation, authenticated provider round trip and test checkout require provider configuration and a development store.
 
 The marketplace directory includes Mock Shop and Elysian Thread preview collections. Their bundled product and variant snapshots come from the public GraphQL endpoints at mock.shop/api and apparel.mock.shop/api. The preview flag makes both visible on first launch. Their baskets use the local demo checkout.

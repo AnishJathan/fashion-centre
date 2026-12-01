@@ -16,7 +16,7 @@ test("native return exchanges both one-time proofs with the initiating provider"
   const origin = "https://fixture.example";
   const start = await beginSignIn(async (path, init) => {
     assert.equal(path, "/api/auth/sign-in/shopify/start");
-    assert.deepEqual(JSON.parse(String(init.body)), {platform:"native",shop:"fixture.myshopify.com"});
+    assert.deepEqual(JSON.parse(String(init.body)), {platform:"native",shop:"fixture.myshopify.com",returnTo:appReturn});
     return Response.json({url:origin+"/api/auth/sign-in/shopify/browser?platform=native", verifier});
   }, origin, "native", "shopify", "fixture.myshopify.com");
   await finishNativeSignIn(async (path, init) => {
@@ -31,6 +31,10 @@ test("unexpected addresses and cancellations never submit a grant", async () => 
   const origin = "https://fixture.example";
   await assert.rejects(beginSignIn(async () => Response.json({url:"https://elsewhere.example/api/auth/sign-in/google/browser?platform=web"}),
     origin, "web", "google"), /doesn’t match/);
+  await assert.rejects(beginSignIn(async () => Response.json({
+    url: origin + "/api/auth/sign-in/google/browser?platform=native&return=" + encodeURIComponent("fashioncentre://other/complete"),
+    verifier: "v".repeat(43),
+  }), origin, "native", "google"), /doesn’t match/);
   const never = async () => {throw Error("unexpected transport request");};
   await assert.rejects(finishNativeSignIn(never, "google", appReturn+"?signin=cancelled", ""), /cancelled/);
   await assert.rejects(finishNativeSignIn(never, "google", "fashioncentre://other/complete", ""), /Unexpected/);
