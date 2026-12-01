@@ -1,5 +1,7 @@
 import {expect, test} from '@playwright/test';
 
+test.use({launchOptions:{ignoreDefaultArgs:['--disable-back-forward-cache']}});
+
 test('phone picker supports search and keyboard selection and sends the selected calling code', async ({page}) => {
   await page.setViewportSize({width: 320, height: 720});
   await page.goto('/#/login');
@@ -27,10 +29,11 @@ test('phone picker supports search and keyboard selection and sends the selected
 });
 
 for (const provider of ['google','apple','shopify'] as const) {
+  const merchant = provider === 'shopify';
+  const route = merchant ? 'owner' : 'login';
+  const providerButton = merchant ? 'Sign in with Shopify' : provider === 'apple' ? 'Sign in with Apple' : 'Continue with Google';
+
   test(provider+' sign-in returns to the correct account and can sign out', async ({page}) => {
-    const merchant = provider === 'shopify';
-    const route = merchant ? 'owner' : 'login';
-    const providerButton = merchant ? 'Sign in with Shopify' : provider === 'apple' ? 'Sign in with Apple' : 'Continue with Google';
     let signedIn = false;
     await page.route('**/api/auth/providers', request => request.fulfill({json:{apple:provider === 'apple'}}));
     const sessionPath = merchant ? '/api/auth/sign-in/shopify' : '/api/auth';
@@ -58,6 +61,42 @@ for (const provider of ['google','apple','shopify'] as const) {
     await page.getByRole('button',{name:merchant ? 'Sign out of merchant account' : 'Sign out',exact:true}).click();
     await expect(page.getByRole('button',{name:providerButton})).toBeVisible();
     expect(signedIn).toBe(false);
+  });
+
+  test(provider+' sign-in can be retried after restoring the page with Back', async ({page}) => {
+    await page.addInitScript(() => {
+      window.addEventListener('pageshow', event => {
+        document.documentElement.dataset.restoredFromHistory = String(event.persisted);
+      });
+    });
+    await page.route('**/api/auth/providers', request => request.fulfill({json:{apple:true}}));
+    const sessionPath = merchant ? '/api/auth/sign-in/shopify' : '/api/auth';
+    await page.route('**'+sessionPath+'/me', request => request.fulfill({status:401,json:{}}));
+    await page.route('**/api/auth/sign-in/'+provider+'/start', request => {
+      const url = new URL('/api/auth/sign-in/'+provider+'/browser?platform=web', request.request().url());
+      return request.fulfill({json:{url:url.href}});
+    });
+    await page.route('**/api/auth/sign-in/'+provider+'/browser?*', request => request.fulfill({
+      contentType:'text/html',
+      body:'<h1>Sign-in provider</h1>',
+    }));
+
+    await page.goto('/#/'+route);
+    const shop = page.getByLabel('Shopify store domain');
+    if (merchant) await shop.fill('fixture.myshopify.com');
+
+    const button = page.getByRole('button',{name:providerButton,exact:true});
+    const atProvider = page.getByRole('heading',{name:'Sign-in provider'});
+    await button.click();
+    await expect(atProvider).toBeVisible();
+
+    await page.goBack({waitUntil:'commit'});
+    await expect(page.locator('html')).toHaveAttribute('data-restored-from-history','true');
+    await expect(button).toBeEnabled();
+    if (merchant) await expect(shop).toHaveValue('fixture.myshopify.com');
+    else await expect(page.getByLabel('WhatsApp number')).toBeEnabled();
+    await button.click();
+    await expect(atProvider).toBeVisible();
   });
 }
 

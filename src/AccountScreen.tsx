@@ -1,7 +1,7 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {CountryPicker} from './CountryPicker';
 import {BrandLink} from './StoreNavigation';
-import {browserSignIn, takeSignInResult} from './providerSignIn';
+import {takeSignInResult, useBrowserSignIn} from './providerSignIn';
 import {appleSignInAvailable} from '../mobile/src/core/providerSignIn';
 import {defaultCountry, normalisePhone, type PhoneCountry} from '../mobile/src/phoneCountries';
 import appleButton from '../mobile/assets/identity/apple-sign-in.png';
@@ -30,8 +30,9 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
   const [code,setCode]=useState('');
   const [error,setError]=useState('');
   const [uploadError,setUploadError]=useState('');
-  const [busy,setBusy]=useState(false);
-  const [openingProvider,setOpeningProvider]=useState<'apple'|'google'|null>(null);
+  const [working,setWorking]=useState(false);
+  const {openingProvider,openSignIn}=useBrowserSignIn();
+  const busy=working||openingProvider!==null;
   const [appleAvailable,setAppleAvailable]=useState(false);
   const [expiresAt,setExpiresAt]=useState(0);
   const [resendAt,setResendAt]=useState(0);
@@ -63,22 +64,21 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
   },[]);
 
   async function signInWith(provider:'apple'|'google'){
-    setBusy(true);setOpeningProvider(provider);setError('');
-    try { await browserSignIn(provider, undefined, studio); }
+    setError('');
+    try { await openSignIn(provider, undefined, studio); }
     catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Couldn’t start sign-in.');
-      setBusy(false);setOpeningProvider(null);
     }
   }
 
   async function logout(){
-    setBusy(true);setError('');
+    setWorking(true);setError('');
     try {
       const res=await fetch(API+'/logout',{method:'POST',credentials:'include'});
       if(!res.ok) throw Error();
       setPhone('');setSentTo('');setCode('');setDevCode('');setSavedNow(false);setUploadError('');setStep('phone');
     } catch {setError('Couldn’t sign out. Please try again.');}
-    finally {setBusy(false);}
+    finally {setWorking(false);}
   }
 
   const remaining=Math.max(0,Math.ceil((expiresAt-now)/1000));
@@ -88,7 +88,7 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
     let number:string;
     try { number=normalisePhone(country.dial,phone); }
     catch (cause) {setError(cause instanceof Error?cause.message:'Check your phone number.');return;}
-    setBusy(true);setError('');
+    setWorking(true);setError('');
     try{
       const r=await postJson<{expiresInSeconds?:number;resendInSeconds?:number;devCode?:string}>('/request-code',{phone:number});
       if(!r.ok){
@@ -109,14 +109,14 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
     }catch{
       setError('Network error. Check your connection and try again.');
     }finally{
-      setBusy(false);
+      setWorking(false);
     }
   }
 
   async function verifyCode(e:FormEvent){
     e.preventDefault();
     if(code.length!==6){setError('Enter the 6-digit code.');return}
-    setBusy(true);setError('');
+    setWorking(true);setError('');
     try{
       const r=await postJson<{ok:boolean;hasPhoto?:boolean}>('/verify-code',{phone:sentTo,code});
       if(!r.ok){
@@ -133,12 +133,12 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
     }catch{
       setError('Network error. Check your connection and try again.');
     }finally{
-      setBusy(false);
+      setWorking(false);
     }
   }
 
   async function savePhoto(file:Blob){
-    setBusy(true);setUploadError('');
+    setWorking(true);setUploadError('');
     try{
       const form=new FormData();
       form.append('file',file,'full-body.jpg');
@@ -154,7 +154,7 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
     }catch{
       setUploadError('Network error. Check your connection and try again.');
     }finally{
-      setBusy(false);
+      setWorking(false);
     }
   }
 
@@ -186,7 +186,7 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
                   value={phone} onChange={e=>setPhone(e.target.value)} maxLength={22} disabled={busy}/>
               </div>
               <button type="submit" className="primary wide" disabled={busy}>
-                {busy&&!openingProvider?'Sending code…':'Send code on WhatsApp →'}
+                {working?'Sending code…':'Send code on WhatsApp →'}
               </button>
             </form>
             <BrandLink className="merchant-login-link" href="#/owner">For stores</BrandLink>

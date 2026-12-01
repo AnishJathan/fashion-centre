@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { BrandLink } from './StoreNavigation';
 import { canonicalShop } from './merchant';
-import { browserSignIn, takeSignInResult } from './providerSignIn';
+import { takeSignInResult, useBrowserSignIn } from './providerSignIn';
 import { merchantSession } from '../mobile/src/core/providerSignIn';
 import { storefrontPublicationError, storefrontRetryMessage } from '../mobile/src/settingsPresentation';
 import { loadMerchantStores, loadMerchantCatalogue, money } from './domain';
@@ -21,7 +21,9 @@ export function MerchantDashboard() {
   const [shop, setShop] = useState('');
   const [checked, setChecked] = useState(false);
   const [activeShop, setActiveShop] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState(false);
+  const { openingProvider, openSignIn } = useBrowserSignIn();
+  const busy = working || openingProvider !== null;
   const [authError, setAuthError] = useState('');
   const [publicationError, setPublicationError] = useState('');
 
@@ -159,20 +161,17 @@ export function MerchantDashboard() {
 
     if (!domain || busy) return;
 
-    setBusy(true);
-
     try {
-      await browserSignIn('shopify', domain);
+      await openSignIn('shopify', domain);
     } catch (cause) {
       setAuthError(
         cause instanceof Error ? cause.message : 'Couldn’t sign in with Shopify.'
       );
-      setBusy(false);
     }
   }
 
   async function signOut() {
-    setBusy(true);
+    setWorking(true);
     setAuthError('');
 
     try {
@@ -192,7 +191,7 @@ export function MerchantDashboard() {
     } catch {
       setAuthError('Couldn’t sign out of Shopify. Please try again.');
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
 
@@ -244,7 +243,7 @@ export function MerchantDashboard() {
   async function togglePublication() {
     if (!activeShop || busy || !data) return;
 
-    setBusy(true);
+    setWorking(true);
     setPublicationError('');
 
     try {
@@ -268,7 +267,7 @@ export function MerchantDashboard() {
     } catch {
       setPublicationError(storefrontRetryMessage);
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
 
@@ -348,7 +347,7 @@ export function MerchantDashboard() {
                 type="submit"
                 disabled={busy || !domain || marketplaceSetupMissing}
               >
-                {busy ? 'Opening Shopify…' : 'Sign in with Shopify'}
+                {openingProvider === 'shopify' ? 'Opening Shopify…' : 'Sign in with Shopify'}
               </button>
             </form>
           )}
