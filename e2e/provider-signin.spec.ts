@@ -1,6 +1,12 @@
-import {expect, test} from '@playwright/test';
+import {expect, test, type Page} from '@playwright/test';
 
 test.use({launchOptions:{ignoreDefaultArgs:['--disable-back-forward-cache']}});
+
+async function mockShopifyReadiness(page: Page, connected: () => boolean) {
+  await page.route('**/api/merchant/shopify/readiness', route => route.fulfill({
+    json: { ready: true, connected: connected(), published: false, blockers: [] },
+  }));
+}
 
 test('phone picker supports search and keyboard selection and sends the selected calling code', async ({page}) => {
   await page.setViewportSize({width: 320, height: 720});
@@ -35,6 +41,7 @@ for (const provider of ['google','apple','shopify'] as const) {
 
   test(provider+' sign-in returns to the correct account and can sign out', async ({page}) => {
     let signedIn = false;
+    if (merchant) await mockShopifyReadiness(page, () => signedIn);
     await page.route('**/api/auth/providers', request => request.fulfill({json:{apple:provider === 'apple'}}));
     const sessionPath = merchant ? '/api/auth/sign-in/shopify' : '/api/auth';
     await page.route('**'+sessionPath+'/me', request => request.fulfill(signedIn
@@ -64,6 +71,7 @@ for (const provider of ['google','apple','shopify'] as const) {
   });
 
   test(provider+' sign-in can be retried after restoring the page with Back', async ({page}) => {
+    if (merchant) await mockShopifyReadiness(page, () => false);
     await page.addInitScript(() => {
       window.addEventListener('pageshow', event => {
         document.documentElement.dataset.restoredFromHistory = String(event.persisted);

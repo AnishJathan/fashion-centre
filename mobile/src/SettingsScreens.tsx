@@ -26,10 +26,11 @@ import {
   SettingsRow,
 } from "./SettingsUI";
 import {
-  merchantReadinessBlockers,
+  parseMerchantReadiness,
   shopifyDomain,
   storefrontPublicationError,
   storefrontRetryMessage,
+  type MerchantReadiness,
 } from "./settingsPresentation";
 
 type Props = { route: Route; navigate: (r: Route) => void; back: () => void };
@@ -286,15 +287,14 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
   const p = usePalette();
   const [shop, setShop] = useState("");
   const [checked, setChecked] = useState(false);
-  const [blockers, setBlockers] = useState<string[] | null>(null);
+  const [readiness, setReadiness] = useState<MerchantReadiness | null>(null);
   const [error, setError] = useState("");
-  const [publication,setPublication]=useState<boolean|null>(null);
   const [publicationError, setPublicationError] = useState("");
   const app=useApp();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
-    setBlockers(null);
+    setReadiness(null);
     setError("");
     void Promise.resolve()
       .then(() =>
@@ -302,10 +302,8 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
       )
       .then(async (response) => {
         if (!response.ok) throw Error();
-        const data=await response.json();
-        if(!abort.signal.aborted)setPublication(data.marketplace===true ? !!data.published : null);
-        const next = data.marketplace===true ? [] : merchantReadinessBlockers(data);
-        if (!abort.signal.aborted) setBlockers(next);
+        const next = parseMerchantReadiness(await response.json());
+        if (!abort.signal.aborted) setReadiness(next);
       })
       .catch(() => {
         if (!abort.signal.aborted)
@@ -330,7 +328,10 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
   async function merchantAuth() {
     if (pending.current) return;
     setAuthError("");
-    if (!activeShop) { setChecked(true); if (!valid) return; }
+    if (!activeShop) {
+      setChecked(true);
+      if (!valid || !readiness?.ready) return;
+    }
     pending.current = true;
     setBusy(true);
     initial.current?.abort();
@@ -361,7 +362,7 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
     }
   }
   async function togglePublication() {
-    if (pending.current || !activeShop || publication === null) return;
+    if (pending.current || !activeShop || !readiness) return;
     pending.current = true;
     setBusy(true);
     setPublicationError("");
@@ -369,7 +370,7 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
       const response = await apiFetch("/api/merchant/shopify/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ published: !publication }),
+        body: JSON.stringify({ published: !readiness.published }),
       });
       const message = await storefrontPublicationError(response);
       if (!mounted.current) return;
@@ -387,7 +388,7 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
     }
   }
   const { host, valid } = shopifyDomain(shop);
-  const loading = blockers === null && !error;
+  const loading = readiness === null && !error;
   return (
     <Screen contentContainerStyle={{ maxWidth: 680 }}>
       <View style={{ gap: 8 }}>
@@ -433,18 +434,20 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
               />
             )}
           </>}
-          <Button label={activeShop ? "Sign out of merchant account" : "Sign in with Shopify"} busy={busy} onPress={merchantAuth}/>
+          <Button
+            label={activeShop ? "Sign out of merchant account" : "Sign in with Shopify"}
+            busy={busy}
+            disabled={!activeShop && !readiness?.ready}
+            onPress={merchantAuth}
+          />
           {!!authError && <Status message={authError} error/>}
         </SettingsContent>
       </SettingsGroup>
-      {publication!==null ? <SettingsGroup title="Your storefront"><SettingsContent>
-        <Body>{publication ? "Your collection is visible to shoppers." : "Publish your Shopify collection to open your store."}</Body>
-        {!!activeShop && <Button label={publication ? "Unpublish store" : "Publish store"} disabled={busy} onPress={togglePublication}/>}
+      {activeShop && readiness ? <SettingsGroup title="Your storefront"><SettingsContent>
+        <Body>{readiness.published ? "Your collection is visible to shoppers." : "Publish your Shopify collection to open your store."}</Body>
+        <Button label={readiness.published ? "Unpublish store" : "Publish store"} disabled={busy} onPress={togglePublication}/>
         {!!publicationError && <Status message={publicationError} error/>}
-      </SettingsContent></SettingsGroup> : <SettingsGroup
-        title="Connection readiness"
-        footer="No connected stores, imported products or merchant analytics are available yet."
-      >
+      </SettingsContent></SettingsGroup> : <SettingsGroup title="Connection readiness">
         <SettingsContent>
           {loading && (
             <View
@@ -461,17 +464,18 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
             </View>
           )}
           <Status message={error} error />
-          {blockers !== null && (
+          {readiness?.ready && <Body>Shopify sign-in is ready.</Body>}
+          {readiness && !readiness.ready && (
             <>
               <Text style={{ fontSize: 16, fontWeight: "600", color: p.text }}>
                 Setup required
               </Text>
               <Body>
-                {blockers.length
+                {readiness.blockers.length
                   ? "Installation is blocked until these prerequisites are complete."
                   : "Installation remains blocked. Merchant setup is not available yet."}
               </Body>
-              {blockers.map((blocker, index) => (
+              {readiness.blockers.map((blocker, index) => (
                 <View
                   key={index}
                   style={{
@@ -498,7 +502,7 @@ function Merchant({ navigate }: Pick<Props, "navigate">) {
               ))}
             </>
           )}
-          <Button label="Connect Shopify · Setup required" disabled onPress={() => {}}/>
+          {!readiness?.ready && <Button label="Connect Shopify · Setup required" disabled onPress={() => {}}/>}
         </SettingsContent>
         <SettingsDivider />
         <SettingsRow

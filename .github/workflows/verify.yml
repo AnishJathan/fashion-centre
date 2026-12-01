@@ -24,12 +24,28 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             mobile/package-lock.json
+            cloudflare/package-lock.json
       - run: npm ci
       - name: Install Expo config for shared web sources
         run: npm ci --prefix mobile
       - run: npm run build
       - run: npm run check:bundle
       - run: npm test
+      - name: Check the local Worker and bundled catalogues
+        working-directory: cloudflare
+        run: |
+          npm ci
+          npm run dev -- --show-interactive-dev-session false &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
+            http://127.0.0.1:8787/api/integrations/shopify/status | node --input-type=module -e '
+              import assert from "node:assert/strict";
+              const directory = await new Response(process.stdin).json();
+              assert.equal(directory.mode, "MARKETPLACE");
+              assert.deepEqual(directory.shops.filter(shop => shop.preview).map(shop => shop.key).sort(), ["apparel", "mock"]);
+            '
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8787/
       - name: Install isolated CI browser
         run: npx playwright install --with-deps chromium
       - name: Browser regressions with isolated API fixtures
@@ -42,47 +58,6 @@ jobs:
           name: fashion-centre-web
           path: dist/
           if-no-files-found: error
-
-  backend:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    services:
-      mysql:
-        image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
-        env:
-          MYSQL_DATABASE: fashion_migration_test
-          MYSQL_USER: fashion_test
-          MYSQL_PASSWORD: fashion_test
-          MYSQL_ROOT_PASSWORD: mysql_test_root
-        ports:
-          - 33316:3306
-        options: >-
-          --health-cmd="mysql --protocol=TCP -h 127.0.0.1 -ufashion_test -pfashion_test -D fashion_migration_test -e 'SELECT 1'"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: maven
-          cache-dependency-path: backend/pom.xml
-      - run: mvn -B --no-transfer-progress -s .github/maven-ci.xml -f backend/pom.xml package
-        env:
-          FASHION_TEST_MYSQL_URL: jdbc:mysql://127.0.0.1:33316/fashion_migration_test?sslMode=DISABLED&allowPublicKeyRetrieval=true
-          FASHION_TEST_MYSQL_USER: fashion_test
-          FASHION_TEST_MYSQL_PASSWORD: fashion_test
-      - name: Check credential-free demo API
-        run: |
-          sh scripts/start-demo-api.sh &
-          demo_pid=$!
-          trap 'kill "$demo_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
-            http://127.0.0.1:8082/api/health
 
   cloudflare:
     runs-on: ubuntu-24.04

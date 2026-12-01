@@ -16,19 +16,31 @@ export function shopifyDomain(value: string): { host: string; valid: boolean } {
   };
 }
 
-/** This preview never treats readiness data as permission to connect a store. */
-export function merchantReadinessBlockers(value: unknown): string[] {
+export interface MerchantReadiness {
+  ready: boolean;
+  connected: boolean;
+  published: boolean;
+  blockers: string[];
+}
+
+export function parseMerchantReadiness(value: unknown): MerchantReadiness {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("Invalid readiness response.");
   const data = value as Record<string, unknown>;
   if (
-    data.ready !== false ||
-    data.connected !== false ||
+    typeof data.ready !== "boolean" ||
+    typeof data.connected !== "boolean" ||
+    typeof data.published !== "boolean" ||
     !Array.isArray(data.blockers) ||
     !data.blockers.every((blocker: unknown) => typeof blocker === "string")
   )
     throw new Error("Invalid readiness response.");
-  return data.blockers;
+  return {
+    ready: data.ready,
+    connected: data.connected,
+    published: data.published,
+    blockers: data.blockers,
+  };
 }
 
 export const storefrontRetryMessage = "Couldn’t update your storefront. Please try again.";

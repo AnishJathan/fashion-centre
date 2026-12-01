@@ -1,6 +1,6 @@
 # Client conversion inventory
 
-This inventory maps web flows to their mobile counterparts. Stored wishlist records remain exportable in backups. Check the [setup guide](README.md) and [backend guide](../backend/README.md) for runtime requirements.
+This inventory maps web flows to their mobile counterparts. Stored wishlist records remain exportable in backups. Check the [setup guide](README.md) and [Cloudflare guide](../cloudflare/README.md) for runtime requirements.
 
 | Original flow                  | Native implementation                                                                                        | Checks included                                                                                              |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |

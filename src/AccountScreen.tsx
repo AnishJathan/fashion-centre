@@ -37,7 +37,6 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
   const [expiresAt,setExpiresAt]=useState(0);
   const [resendAt,setResendAt]=useState(0);
   const [now,setNow]=useState(Date.now());
-  const [devCode,setDevCode]=useState('');
   const [savedNow,setSavedNow]=useState(false); // true only right after a photo was saved in this visit
 
   useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t)},[]);
@@ -76,7 +75,7 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
     try {
       const res=await fetch(API+'/logout',{method:'POST',credentials:'include'});
       if(!res.ok) throw Error();
-      setPhone('');setSentTo('');setCode('');setDevCode('');setSavedNow(false);setUploadError('');setStep('phone');
+      setPhone('');setSentTo('');setCode('');setSavedNow(false);setUploadError('');setStep('phone');
     } catch {setError('Couldn’t sign out. Please try again.');}
     finally {setWorking(false);}
   }
@@ -90,7 +89,7 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
     catch (cause) {setError(cause instanceof Error?cause.message:'Check your phone number.');return;}
     setWorking(true);setError('');
     try{
-      const r=await postJson<{expiresInSeconds?:number;resendInSeconds?:number;devCode?:string}>('/request-code',{phone:number});
+      const r=await postJson<{expiresInSeconds?:number;resendInSeconds?:number}>('/request-code',{phone:number});
       if(!r.ok){
         setError(r.status===429
           ?'Too many requests. Please wait a few minutes.'
@@ -99,7 +98,6 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
             :'We could not send the code. Check the number and try again.');
         return;
       }
-      setDevCode(r.data?.devCode ?? '');
       const t=Date.now();setNow(t);
       setExpiresAt(t+(r.data?.expiresInSeconds??120)*1000);
       setResendAt(t+(r.data?.resendInSeconds??30)*1000);
@@ -197,7 +195,6 @@ export default function AccountScreen({close,studio=false}:{close:()=>void;studi
           <>
             <h1>Check WhatsApp.</h1>
             <p>We sent a code to <strong>{sentTo.slice(0,3)} •••• {sentTo.slice(-3)}</strong>.</p>
-            {devCode&&<p className="fine">Dev Code: {devCode}</p>}
             <form onSubmit={verifyCode}>
               <label htmlFor="otp">Enter 6-digit code</label>
               <input id="otp" className="otp-input" inputMode="numeric" autoComplete="one-time-code"

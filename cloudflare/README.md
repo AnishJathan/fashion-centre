@@ -8,15 +8,22 @@ From the repository root, run the following commands with Node.js 24.
 
 ```sh
 npm ci
-npm run build
-cd cloudflare
-npm ci
-npx wrangler d1 migrations apply fashion-centre --local
-npm test
-npm run dev
+npm ci --prefix cloudflare
+npm test --prefix cloudflare
+npm run dev:api
 ```
 
-For deployment, verify the team identity with `npx wrangler whoami`, apply pending D1 migrations with `--remote`, then run `npm run deploy`. Build the web assets again after web changes. Deploy the Worker before distributing native builds that return via `fashioncentre-app://auth/complete`. Older native builds continue to use `fashioncentre://auth/complete`. Set EXPO_PUBLIC_API_URL in mobile/.env.local or the native build environment to the public HTTPS origin and restart Expo. Local Worker secrets belong in .dev.vars. Use Wrangler secrets for production.
+The local Worker serves the built app and API at `http://127.0.0.1:8787`. Wrangler applies migrations to the local D1 database at startup and uses local Cloudflare bindings. Local provider configuration belongs in `cloudflare/.dev.vars`.
+
+For deployment, run `npm run build` from the repository root, then run these commands in `cloudflare/` after confirming the correct team account.
+
+```sh
+npx wrangler whoami
+npx wrangler d1 migrations apply fashion-centre --remote
+npm run deploy
+```
+
+Use Wrangler secrets for production. Deploy the Worker before distributing native builds that return via `fashioncentre-app://auth/complete`. Older native builds continue to use `fashioncentre://auth/complete`. Set `EXPO_PUBLIC_API_URL` in `mobile/.env.local` or the native build environment to the public HTTPS origin and restart Expo.
 
 ## Provider setup
 

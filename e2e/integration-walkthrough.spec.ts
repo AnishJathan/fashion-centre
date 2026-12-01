@@ -11,7 +11,7 @@ for (const width of [390, 1440]) test(`complete shopper and merchant handover th
         products: [{ key: 'mock:gid://shopify/Product/1', title: 'Walkthrough fixture shirt', category: 'Shirts', image: '/images/demo-bag.png', moreVariants: false,
             variants: [{ id: 'gid://shopify/ProductVariant/1', key: 'mock:gid://shopify/ProductVariant/1', title: 'M / Violet', available: true, amount: '25.50', currency: 'CAD', options: { Size: 'M', Color: 'Violet' } }] }]
     } }));
-    await page.route('**/api/merchant/shopify/readiness', r => r.fulfill({ json: { ready: false, connected: false, blockers: ['Live merchant authentication and Shopify authorization are not configured.'] } }));
+    await page.route('**/api/merchant/shopify/readiness', r => r.fulfill({ json: { ready: false, connected: false, published: false, blockers: ['Live merchant authentication and Shopify authorization are not configured.'] } }));
 
     await page.goto('/');
     await page.getByRole('link', { name: 'For brands', exact: true }).click();

@@ -4,7 +4,6 @@ node_modules/
 dist/
 .npm-cache/
 .m2/
-backend/target/
 .gradle/
 .cxx/
 build/
@@ -27,7 +26,6 @@ DerivedData/
 .env
 .env.*
 !.env.example
-backend/secrets.properties
 /mobile/credentials.json
 /mobile/credentials/
 *.pem
@@ -64,5 +62,5 @@ xcuserdata/
 # Android build cache
 mobile/modules/fashion-vision/android/.gradle/
 
-# Local database backup
-backend/fashion_centre_backup.sql
+# Local files from the retired backend
+/backend/

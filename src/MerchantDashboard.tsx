@@ -4,18 +4,14 @@ import { BrandLink } from './StoreNavigation';
 import { canonicalShop } from './merchant';
 import { takeSignInResult, useBrowserSignIn } from './providerSignIn';
 import { merchantSession } from '../mobile/src/core/providerSignIn';
-import { storefrontPublicationError, storefrontRetryMessage } from '../mobile/src/settingsPresentation';
-import { loadMerchantStores, loadMerchantCatalogue, money } from './domain';
-import type { ConnectedStore, Brand } from './domain';
+import {
+  parseMerchantReadiness,
+  storefrontPublicationError,
+  storefrontRetryMessage,
+  type MerchantReadiness,
+} from '../mobile/src/settingsPresentation';
+import { loadMerchantCatalogue, money, type Brand } from './domain';
 import './merchant.css';
-
-type Readiness = {
-  marketplace?: boolean;
-  published?: boolean;
-  ready: boolean;
-  connected: boolean;
-  blockers: string[];
-};
 
 export function MerchantDashboard() {
   const [shop, setShop] = useState('');
@@ -27,19 +23,14 @@ export function MerchantDashboard() {
   const [authError, setAuthError] = useState('');
   const [publicationError, setPublicationError] = useState('');
 
-  const [data, setData] = useState<Readiness | null>(null);
+  const [data, setData] = useState<MerchantReadiness | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
 
-  const [stores, setStores] = useState<ConnectedStore[] | null>(null);
-  const [storesError, setStoresError] = useState('');
   const [catalogue, setCatalogue] = useState<Brand | null>(null);
   const [catalogueError, setCatalogueError] = useState('');
-  const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState('');
 
   const domain = canonicalShop(shop);
-  const marketplaceSetupMissing = data?.marketplace === true && !data.ready;
 
   useEffect(() => {
     const abort = new AbortController();
@@ -80,17 +71,7 @@ export function MerchantDashboard() {
       .then(async response => {
         if (!response.ok) throw new Error();
 
-        const next = await response.json();
-
-        if (
-          typeof next.ready !== 'boolean' ||
-          typeof next.connected !== 'boolean' ||
-          !Array.isArray(next.blockers) ||
-          !next.blockers.every((item: unknown) => typeof item === 'string')
-        ) {
-          throw new Error();
-        }
-
+        const next = parseMerchantReadiness(await response.json());
         if (!abort.signal.aborted) setData(next);
       })
       .catch(() => {
@@ -103,35 +84,6 @@ export function MerchantDashboard() {
   }, [retry]);
 
   useEffect(() => {
-    const abort = new AbortController();
-
-    setStoresError('');
-    if (!data) return;
-    if (data.marketplace) {
-      setStores(activeShop ? [{ shop: activeShop, status: 'connected' }] : []);
-      return;
-    }
-
-    loadMerchantStores(abort.signal)
-      .then(list => {
-        if (abort.signal.aborted) return;
-
-        setStores(list);
-
-        if (list.length && !activeShop) {
-          setActiveShop(list[0].shop);
-        }
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) {
-          setStoresError('Could not load connected stores.');
-        }
-      });
-
-    return () => abort.abort();
-  }, [activeShop, data, retry]);
-
-  useEffect(() => {
     if (!activeShop || !data) {
       setCatalogue(null);
       return;
@@ -142,7 +94,7 @@ export function MerchantDashboard() {
     setCatalogue(null);
     setCatalogueError('');
 
-    loadMerchantCatalogue(activeShop, abort.signal, data.marketplace)
+    loadMerchantCatalogue(activeShop, abort.signal)
       .then(value => {
         if (!abort.signal.aborted) setCatalogue(value);
       })
@@ -159,7 +111,7 @@ export function MerchantDashboard() {
     setChecked(true);
     setAuthError('');
 
-    if (!domain || busy) return;
+    if (!domain || busy || !data?.ready) return;
 
     try {
       await openSignIn('shopify', domain);
@@ -186,57 +138,11 @@ export function MerchantDashboard() {
       setPublicationError('');
       setCatalogue(null);
       setChecked(false);
-      setStores(null);
       setRetry(value => value + 1);
     } catch {
       setAuthError('Couldn’t sign out of Shopify. Please try again.');
     } finally {
       setWorking(false);
-    }
-  }
-
-  async function publishToBrands() {
-    if (!activeShop || syncing) return;
-
-    setSyncing(true);
-    setSyncMsg('');
-
-    try {
-      const csrfResponse = await fetch('/api/auth/csrf', {
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
-
-      if (!csrfResponse.ok) throw new Error('Please sign in again.');
-
-      const { csrfToken } = await csrfResponse.json();
-
-      if (!csrfToken) throw new Error('Security token is missing. Please sign in again.');
-
-      const response = await fetch('/api/merchant/shopify/sync', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-CSRF-Token': csrfToken },
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => null);
-        throw new Error(
-          errorData?.message ||
-          errorData?.error ||
-          `Publishing failed (${response.status})`
-        );
-      }
-
-      const result = await response.json();
-
-      setSyncMsg(`Published ${result.synced} products to the Brands page.`);
-      setRetry(value => value + 1);
-      window.dispatchEvent(new Event('store-directory-changed'));
-    } catch (cause) {
-      setSyncMsg(cause instanceof Error ? cause.message : 'Publishing failed.');
-    } finally {
-      setSyncing(false);
     }
   }
 
@@ -345,7 +251,7 @@ export function MerchantDashboard() {
               <button
                 className="primary wide"
                 type="submit"
-                disabled={busy || !domain || marketplaceSetupMissing}
+                disabled={busy || !domain || !data?.ready}
               >
                 {openingProvider === 'shopify' ? 'Opening Shopify…' : 'Sign in with Shopify'}
               </button>
@@ -364,12 +270,7 @@ export function MerchantDashboard() {
           <p role="status">Checking server readiness…</p>
         )}
 
-        {(error || storesError) && (
-          <div role="alert">
-            {error && <p>{error}</p>}
-            {storesError && <p>{storesError}</p>}
-          </div>
-        )}
+        {error && <p role="alert">{error}</p>}
 
         {data && (
           <>
@@ -407,25 +308,7 @@ export function MerchantDashboard() {
           )}
         <h3>Connected stores</h3>
 
-        {!stores && !storesError && (
-          <p role="status">Loading stores…</p>
-        )}
-
-        {stores?.length === 0 && <p>No stores connected yet.</p>}
-
-        <ul>
-          {stores?.map(store => (
-            <li key={store.shop}>
-              <button
-                className={store.shop === activeShop ? 'primary' : 'secondary'}
-                type="button"
-                onClick={() => setActiveShop(store.shop)}
-              >
-                {store.shop}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <p>{activeShop || 'No stores connected yet.'}</p>
        </article>
       </div>
 
@@ -433,21 +316,7 @@ export function MerchantDashboard() {
         <section className="owner-card">
           <h2>Products from {activeShop}</h2>
 
-          {data && !data.marketplace && <>
-            <button
-              className="primary"
-              type="button"
-              disabled={syncing}
-              onClick={() => void publishToBrands()}
-            >
-              {syncing ? 'Publishing…' : 'Publish to Brands'}
-            </button>
-
-            {syncMsg && <p role="status">{syncMsg}</p>}
-
-          </>}
-
-          {data?.marketplace && (
+          {data && (
             <>
               <h3>Storefront publication</h3>
               <p>

@@ -4,27 +4,28 @@ This Expo / React Native client supports Android and iOS. It includes a custom v
 
 ## Run on Android over USB
 
-1. From the repository root, package and start the credential-free API.
+1. From the repository root, install dependencies and start the local Cloudflare Worker.
    ```sh
-   mvn -B -f backend/pom.xml package
+   npm ci
+   npm ci --prefix cloudflare
    npm run dev:api
    ```
 2. Connect and unlock the phone. Enable USB debugging, accept the trust prompt, and confirm that `adb devices` lists the phone as `device`.
 3. Set the API origin in `mobile/.env.local`. If the file already exists, update just this setting.
    ```dotenv
-   EXPO_PUBLIC_API_URL=http://127.0.0.1:8082
+   EXPO_PUBLIC_API_URL=http://127.0.0.1:8787
    ```
 4. From a separate terminal in the repository root, install and run the mobile client.
    ```sh
-   adb reverse tcp:8082 tcp:8082
+   adb reverse tcp:8787 tcp:8787
    cd mobile
    npm ci
    npm run android -- --device
    ```
-   Keep Metro, the demo API, and USB connected. Re-run the port forwarding command after reconnecting if needed.
-5. Choose **Continue as guest** on the sign-in screen, then open **Choose a demo store**. Enable **Mock Shop** or **Elysian Thread** to populate the catalogue.
+   Keep Metro, the local Worker, and USB connected. Re-run the port forwarding command after reconnecting if needed.
+5. Choose **Continue as guest** on the sign-in screen. **Mock Shop** and **Elysian Thread** appear in the store directory.
 
-For iOS, configure a reachable API origin and run `npm run ios` on a Mac with Xcode. A physical iPhone requires signing configuration. For live account features on either platform, set `EXPO_PUBLIC_API_URL` to the configured backend HTTPS origin and restart Metro. This value is public and bundled with the app. Keep all secrets on the server. [Full backend setup](../backend/README.md)
+For the iOS Simulator, use the same local Worker URL and run `npm run ios` on a Mac with Xcode. A physical iPhone requires signing configuration and a reachable HTTPS API. For live account features on either platform, set `EXPO_PUBLIC_API_URL` to the deployed Worker’s HTTPS origin and restart Metro. Expo bundles this public URL with the app. Keep all secrets on the Worker. [Cloudflare backend setup](../cloudflare/README.md)
 
 The [design guide](../docs/design.md) describes the shared tokens, navigation and discovery controls.
 

@@ -23,7 +23,7 @@ const code = ts.transpileModule(
 function harness(
   name: "profile" | "settings" | "owner",
   overrides: Record<string, any> = {},
-  readiness: unknown = { ready: false, connected: false, blockers: [] },
+  readiness: unknown = { ready: false, connected: false, published: false, blockers: [] },
   merchant: { shop: string; publishResponse: Response } | null = null,
 ) {
   const state: unknown[] = [];
@@ -286,6 +286,7 @@ test("merchant domain validation never enables connection or starts authorizatio
     find(screen, "Button", "Connect Shopify · Setup required").props.disabled,
     true,
   );
+  assert.equal(find(screen, "Button", "Sign in with Shopify").props.disabled, true);
   assert.equal(all(screen, "Status")[0].props.error, false);
   assert.match(
     all(screen, "Status")[0].props.message,
@@ -325,7 +326,7 @@ test("locked Shopify publication leaves the merchant signed in and shows the err
   assert.equal(h.reads.filter(path => path === "/api/merchant/shopify/publish").length, 1);
 });
 
-test("merchant rejects an unexpected ready response and ignores an aborted response", async () => {
+test("merchant rejects a malformed readiness response and ignores an aborted response", async () => {
   const h = harness(
     "owner",
     {},

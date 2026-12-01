@@ -88,8 +88,7 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
     [expires, setExpires] = useState(0),
     [resend, setResend] = useState(0),
     [now, setNow] = useState(Date.now()),
-    [attempts, setAttempts] = useState(0),
-    [devCode, setDevCode] = useState("");
+    [attempts, setAttempts] = useState(0);
   const [photoVersion, setPhotoVersion] = useState(0),
     [photoError, setPhotoError] = useState(false);
   const [hasPhoto, setHasPhoto] = useState<boolean | undefined>(undefined);
@@ -154,7 +153,6 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
       let data: {
         expiresInSeconds?: number;
         resendInSeconds?: number;
-        devCode?: string;
         hasPhoto?: boolean;
       } = {};
       if (simulation) {
@@ -202,7 +200,6 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
         setNow(t);
         setExpires(t + (data.expiresInSeconds ?? 120) * 1000);
         setResend(t + (data.resendInSeconds ?? 30) * 1000);
-        setDevCode(data.devCode ?? "");
         setSentTo(number);
         setCode("");
         setAttempts(0);
@@ -389,12 +386,6 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
             title="Enter your code"
             description={`Code for ${sentTo.slice(0, 3)} •••• ${sentTo.slice(-3)}`}
           />
-          {!!devCode && (
-            <AccountNotice
-              title="Development mode"
-              message={`Development code: ${devCode}`}
-            />
-          )}
           <Field
             label="Six-digit code"
             placeholder="000000"
