@@ -7,3 +7,7 @@ dist/
 /android/
 /ios/
 *.tsbuildinfo
+
+google-services.json
+*firebase-adminsdk*.json
+*-service-account*.json

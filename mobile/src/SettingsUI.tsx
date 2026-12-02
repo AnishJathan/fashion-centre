@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
+  Switch,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -124,6 +125,54 @@ export function SettingsRow({
     </Pressable>
   );
 }
+
+
+export function SettingsToggle({
+  label,
+  detail,
+  value,
+  onChange,
+  icon,
+  disabled = false,
+}: {
+  label: string;
+  detail?: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+  icon?: IconName;
+  disabled?: boolean;
+}) {
+  const p = usePalette();
+
+  return (
+    <View style={styles.row}>
+      {icon && (
+        <View style={styles.leadingIcon}>
+          <Icon name={icon} size={21} />
+        </View>
+      )}
+      <View style={styles.rowCopy}>
+        <Text style={[styles.rowLabel, { color: p.text }]}>
+          {label}
+        </Text>
+        {detail && (
+          <Text style={[styles.detail, { color: p.muted }]}>
+            {detail}
+          </Text>
+        )}
+      </View>
+      <Switch
+        accessibilityLabel={label}
+        value={value}
+        onValueChange={onChange}
+        disabled={disabled}
+        trackColor={{ false: p.line, true: p.accent }}
+        thumbColor="#FFFFFF"
+      />
+    </View>
+  );
+}
+
 
 export function SettingsChoice({
   label,

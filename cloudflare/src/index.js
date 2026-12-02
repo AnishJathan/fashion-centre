@@ -3,6 +3,7 @@ import {oauth} from './oauth.js';
 import {marketplace} from './marketplace.js';
 import {photos} from './photos.js';
 import {fail,json,now} from './http.js';
+import { notifications } from './notifications.js';
 
 export default {
   async fetch(req,env){
@@ -14,6 +15,7 @@ export default {
       if(auth)return await oauth(req,env,auth[1],auth[2]);
       if(path==='/api/auth/logout')return await oauth(req,env,'google','logout');
       if(path.startsWith('/api/auth/'))return await account(req,env,path);
+      if(path.startsWith('/api/notifications/'))return await notifications(req,env,path);
       if(path.startsWith('/api/merchant/')||path.startsWith('/api/integrations/'))return await marketplace(req,env,path);
       if(path==='/api/users/me/photo'||path.startsWith('/api/try-on/'))return await photos(req,env,path);
       return json({message:'Unknown endpoint.'},404);
