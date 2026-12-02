@@ -66,4 +66,10 @@ To build the same Android preview on macOS or Linux, set `JAVA_HOME` to JDK 17, 
 
 For a signed device or store build, run EAS CLI from this directory under the team Expo account. Link the team project with `eas init` on first setup. Use `eas build --profile preview --platform ios` for registered iPhones or `eas build --profile production --platform all` for the Play Store AAB and App Store IPA. Device and store distribution require the team's signing credentials. Keep them in the build service.
 
+## iPhone beta releases
+
+The [TestFlight workflow](.eas/workflows/testflight.yml) builds a signed iPhone app on pushes to `main`. After a successful build, it uploads to the Fashion Centre App Store Connect record and submits it to Beta App Review for the private **Initial iOS Testing** group. Manage tester membership in App Store Connect. Apple sends the initial invitation and makes later approved builds available through TestFlight.
+
+Before enabling the workflow, connect the team Expo project to this GitHub repository with `mobile` as the app directory. Configure iOS signing and an App Store Connect submission key for the `testflight` profile in Expo. Complete Test Information in App Store Connect and initialize the EAS iOS build number with the latest uploaded build number using `eas build:version:set --platform ios`. Apple may require review before an external build is available. Use the Expo workflow run to retry a failed submission from its failed job.
+
 Preview, TestFlight, and production builds use the same Cloudflare API origin. The current app returns from provider sign-in at `fashioncentre-app://auth/complete` so Android opens the correct app when a preview is also installed. Deploy the matching Worker before distributing the current native build. Older copies continue to use `fashioncentre://auth/complete`.

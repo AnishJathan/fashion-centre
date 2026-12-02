@@ -2,6 +2,7 @@
   "expo": {
     "name": "Fashion Centre",
     "slug": "fashion-centre",
+    "owner": "onjisoftwares-team",
     "scheme": ["fashioncentre-app", "fashioncentre"],
     "version": "0.1.0",
     "orientation": "portrait",
@@ -60,7 +61,7 @@
     "icon": "./assets/identity/app-icon.png",
     "extra": {
       "eas": {
-        "projectId": "750ea94d-0342-421c-ade4-2e3b95a1a227"
+        "projectId": "af936966-8202-4307-8ce4-97a4ea2a36ed"
       }
     }
   }

@@ -1,0 +1,28 @@
+name: Fashion Centre iOS TestFlight
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: fashion-centre-testflight
+  queue: max
+
+jobs:
+  build_ios:
+    name: Build signed iPhone app
+    type: build
+    params:
+      platform: ios
+      profile: testflight
+
+  testflight:
+    name: Distribute to Initial iOS Testing
+    type: testflight
+    needs: [build_ios]
+    params:
+      build_id: ${{ needs.build_ios.outputs.build_id }}
+      profile: testflight
+      external_groups: [Initial iOS Testing]
+      changelog: Test the latest iOS build of Fashion Centre. Please report any issues through TestFlight.
+      submit_beta_review: true
