@@ -24,7 +24,16 @@ export function checkoutLink(shop,lines){
 }
 export async function catalogue(shop){
   const r=await fetch('https://'+shop+'/api/2026-10/graphql.json',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json'},body:JSON.stringify({query}),signal:AbortSignal.timeout(12000)});
-  if(!r.ok)fail(502,'The Shopify catalogue is unavailable.');
+  if (!r.ok) {
+    const failure = r.status === 400 ? await r.json().catch(() => null) : null;
+    if (Array.isArray(failure?.errors) && failure.errors.some(error => error?.message === 'Online Store channel is locked.')) {
+      throw json({
+        code: 'shopify_storefront_locked',
+        message: 'Shopify has locked this store’s Online Store channel. Publishing needs a storefront shoppers can open.',
+      }, 409);
+    }
+    fail(502, 'The Shopify catalogue is unavailable.');
+  }
   const data=await r.json(),products=data.data?.products;
   if(data.errors||!Array.isArray(products?.nodes))fail(502,'Enable Storefront API access and publish products to this sales channel.');
   return presentCatalogue(storeKey(shop), shop.split('.')[0], products);
@@ -58,7 +67,15 @@ export async function marketplace(req,env,path){
   if(path==='/api/merchant/shopify/readiness'&&req.method==='GET'){
     let shop;try{shop=await identity(req,env,'shopify');}catch(e){if(!(e instanceof Response)||e.status!==401)throw e;}
     const store=shop&&await env.DB.prepare('SELECT published FROM stores WHERE shop=?').bind(shop).first();
-    return json({ready:!!(env.SHOPIFY_CLIENT_SECRET && env.SHOPIFY_CLIENT_ID),connected:!!store?.published,blockers:[],marketplace:true,published:!!store?.published});
+    const ready = Boolean(env.SHOPIFY_CLIENT_SECRET && env.SHOPIFY_CLIENT_ID && env.AUTH_PUBLIC_ORIGIN === new URL(req.url).origin);
+    return json({
+      ready, connected:Boolean(store), marketplace:true, published:Boolean(store?.published),
+      blockers:ready ? [] : ['Configure Shopify client credentials and the public OAuth origin on the backend.'],
+    });
+  }
+  if(path==='/api/merchant/shopify/products'&&req.method==='GET'){
+    const shop=await identity(req,env,'shopify');
+    return json(await catalogue(shop));
   }
   if(path==='/api/merchant/shopify/publish'&&req.method==='POST'){
     const shop=await identity(req,env,'shopify'),{published}=await input(req);

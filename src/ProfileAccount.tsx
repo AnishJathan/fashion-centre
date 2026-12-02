@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { parseProfileAccount, type ProfileAccount as Account } from '../mobile/src/profileSession';
-import { saveProfileName } from '../mobile/src/core/profileOptions';
+import { accountDeletionPath, removeSavedPhoto, saveProfileName } from '../mobile/src/core/profileOptions';
 import { BrandLink } from './StoreNavigation';
 
 export function ProfileAccount() {
@@ -15,7 +15,7 @@ export function ProfileAccount() {
     const controller = new AbortController();
     async function read() {
       try {
-        const response = await fetch('/api/auth/me',{credentials:'include',cache:'no-store',signal:controller.signal});
+        const response = await fetch('/api/auth/me?include=contact',{credentials:'include',cache:'no-store',signal:controller.signal});
         if(controller.signal.aborted) return;
         if(response.status===401) { setAccount(null); setPhase('guest'); return; }
         const user = response.ok && parseProfileAccount(await response.json());
@@ -26,13 +26,17 @@ export function ProfileAccount() {
     void read();
     return () => controller.abort();
   },[revision]);
-  async function act(action: 'save'|'logout') {
+  async function act(action: 'save'|'logout'|'photo') {
     if(!account || busy) return;
     setBusy(true);setMessage('');
     try {
       if(action==='save') {
         const firstName=await saveProfileName(fetch,account.id,name);
         setAccount({...account,firstName});setEditing(false);setMessage('Name saved.');
+      } else if (action==='photo') {
+        await removeSavedPhoto(fetch, account.id);
+        setAccount({...account,hasPhoto:false});
+        setMessage('Saved photo deleted.');
       } else {
         const response=await fetch('/api/auth/logout',{method:'POST',credentials:'include'});
         if(!response.ok && response.status!==401) throw new Error('Could not sign out. Try again.');
@@ -45,7 +49,11 @@ export function ProfileAccount() {
     <p className="eyebrow">ACCOUNT</p>
     <h2>{account?.firstName || (phase==='guest'?'Welcome to Fashion Centre':'Your account')}</h2>
     {account ? <>
-      <p>{account.phone || 'Signed in'} · {account.hasPhoto?'Try-on photo saved':'Add your try-on photo'}</p>
+      <dl className="profile-contact">
+        <div><dt>Phone number</dt><dd>{account.phoneNumber || account.phone || 'Not provided'}</dd></div>
+        <div><dt>Email</dt><dd>{account.email || 'Not provided'}</dd></div>
+      </dl>
+      <p>{account.hasPhoto?'Try-on photo saved':'Add your try-on photo'}</p>
       {editing ? <form onSubmit={e=>{e.preventDefault();void act('save');}}>
         <label>Profile name<input autoComplete="given-name" maxLength={80} required value={name} onChange={e=>setName(e.target.value)}/></label>
         <div className="profile-actions"><button className="primary" disabled={busy || !name.trim()}>Save name</button>
@@ -53,7 +61,11 @@ export function ProfileAccount() {
       </form> : <div className="profile-actions">
         <button className="secondary" onClick={()=>{setName(account.firstName);setMessage('');setEditing(true);}}>Edit name</button>
         <BrandLink className="secondary" href="#/login">{account.hasPhoto?'Manage try-on photo':'Add try-on photo'}</BrandLink>
+        {account.hasPhoto && <button className="text-action" disabled={busy} onClick={()=>{
+          if (window.confirm('Delete the saved photo used for future try-ons?')) void act('photo');
+        }}>Delete saved photo</button>}
         <button className="text-action" disabled={busy} onClick={()=>void act('logout')}>Sign out</button>
+        <a className="text-action" href={accountDeletionPath}>Delete account</a>
       </div>}
     </> : <>
       <p>{phase==='checking'?'Checking your account…':phase==='guest'?'Sign in to save a photo and try on pieces.':'We couldn’t check your account. Your shopping options are available below.'}</p>

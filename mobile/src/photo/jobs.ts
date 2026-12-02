@@ -1,5 +1,4 @@
-/** In-memory only. An uncertain submission stays blocked across screen visits.
- * This cannot prevent duplicates after process death; the server needs idempotency keys for that. */
+/** An uncertain submission stays blocked across screen visits. The Worker also checks duplicates. */
 export const pendingSubmissions = new Set<string>();
 export function reserveSubmission(productId: string): boolean {
   if (pendingSubmissions.has(productId)) return false;
@@ -8,6 +7,16 @@ export function reserveSubmission(productId: string): boolean {
 }
 export function validJobId(value: unknown): value is string {
   return typeof value === "string" && /^[-a-zA-Z0-9_]{1,200}$/.test(value);
+}
+export async function tryOnLimitMessage(response: Pick<Response, 'status'|'json'>) {
+  if (response.status === 429) return 'The daily try-on limit has been reached. Try again later.';
+  if (response.status === 409) {
+    const failure = await response.json().catch(() => null);
+    if (failure?.code === 'try_on_already_submitted') {
+      return 'An identical try-on is starting or its outcome is unknown. Check again later.';
+    }
+  }
+  return null;
 }
 export async function pollJob(options: {
   id: string;

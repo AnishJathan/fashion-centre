@@ -2,8 +2,8 @@ import { lazy, Suspense, useMemo, useEffect, useRef, useState, type ReactNode } 
 import { parseNavigation, scopeHref } from './navigationScope';
 import { BrandContext, BrandLink } from './StoreNavigation';
 import { decodeRoute, loadCatalogue, loadSources, readIds, readStores, STORES_KEY, toggleId, type Brand, type Product, type StoreRegistration } from './domain';
-import { assertStoredCurrent, storageRecoveryNeeded, withStorageLock, writeStored } from './browserStorage';
-import { COMMERCE_KEY, commerceReducer, localCommerceRepository, type CommerceAction } from './commerce';
+import { storageRecoveryNeeded, withShoppingStorage } from './browserStorage';
+import { COMMERCE_KEY, commerceReducer, readLocalCommerce, type CommerceAction } from './commerce';
 import { CartScreen, CheckoutScreen, OrdersScreen, ProfileScreen } from './CommerceScreens';
 import { LoginSimulation } from './LoginSimulation';
 import { TryOnPanel } from './TryOnPanel';
@@ -14,6 +14,7 @@ import { TryOnStudio } from './TryOnStudio';
 import { TryOnPreparation } from './TryOnPreparation';
 import { monogramPath } from '../mobile/src/brandIcon';
 import { primaryNavigation } from '../mobile/src/primaryNavigation';
+import { privacyPolicyPath } from '../mobile/src/core/profileOptions';
 import { visibleBadgeCount } from '../mobile/src/design';
 import { EditorialCover } from './EditorialCover';
 import { CatalogueBrowser, CatalogueDirectory } from './CatalogueBrowser';
@@ -37,7 +38,7 @@ type CatalogueLoad =
   | { status: 'error'; error: string };
 
 function useBrowserShopping() {
-  const [state, setState] = useState(() => localCommerceRepository.read());
+  const [state, setState] = useState(readLocalCommerce);
   const [stores, setStores] = useState(readStores);
   const [saved, setSaved] = useState(() => readIds(SAVED_KEY));
   const [followed, setFollowed] = useState(() => readIds(FOLLOWED_KEY));
@@ -48,11 +49,11 @@ function useBrowserShopping() {
 
   async function dispatch(action: CommerceAction) {
     try {
-      return await withStorageLock(COMMERCE_KEY, () => {
-        if (action.type === 'add' || action.type === 'checkout') assertStoredCurrent(STORES_KEY);
+      return await withShoppingStorage(async storage => {
+        if (action.type === 'add' || action.type === 'checkout') storage.assertCurrent(STORES_KEY);
         const next = commerceReducer(commerce.current, action);
         if (next === commerce.current) return false;
-        localCommerceRepository.write(next);
+        await storage.write(COMMERCE_KEY, next);
         commerce.current = next;
         setState(next);
         return true;
@@ -65,9 +66,9 @@ function useBrowserShopping() {
 
   async function changeStores(update: (previous: StoreRegistration[]) => StoreRegistration[]) {
     try {
-      await withStorageLock(STORES_KEY, () => {
+      await withShoppingStorage(async storage => {
         const next = update(choices.current.stores);
-        writeStored(STORES_KEY, next);
+        await storage.write(STORES_KEY, next);
         choices.current.stores = next;
         setStores(next);
       });
@@ -78,9 +79,9 @@ function useBrowserShopping() {
 
   async function changeSaved(id: string) {
     try {
-      await withStorageLock(SAVED_KEY, () => {
+      await withShoppingStorage(async storage => {
         const next = toggleId(choices.current.saved, id);
-        writeStored(SAVED_KEY, next);
+        await storage.write(SAVED_KEY, next);
         choices.current.saved = next;
         setSaved(next);
       });
@@ -91,9 +92,9 @@ function useBrowserShopping() {
 
   async function changeFollowed(id: string) {
     try {
-      await withStorageLock(FOLLOWED_KEY, () => {
+      await withShoppingStorage(async storage => {
         const next = toggleId(choices.current.followed, id);
-        writeStored(FOLLOWED_KEY, next);
+        await storage.write(FOLLOWED_KEY, next);
         choices.current.followed = next;
         setFollowed(next);
       });
@@ -104,7 +105,7 @@ function useBrowserShopping() {
 
   useEffect(() => {
     // Persist a migrated version of legacy records under the same lock as normal edits.
-    void withStorageLock(COMMERCE_KEY, () => localCommerceRepository.write(commerce.current)).catch(error => {
+    void withShoppingStorage(storage => storage.write(COMMERCE_KEY, commerce.current)).catch(error => {
       setStorageIssue(error instanceof Error ? error.message : 'Stored data could not be saved.');
     });
 
@@ -253,6 +254,7 @@ function AppShell({ marketplace, route, brandId, brandName, cartQuantity, childr
             <BrandLink global href="#/brands">Brands</BrandLink>
             <BrandLink href="#/saved" aria-current={route === '/saved' ? 'page' : undefined}>Saved</BrandLink>
             <BrandLink href="#/orders">Orders</BrandLink>
+            <a href={privacyPolicyPath}>Privacy policy</a>
             {!marketplace && <BrandLink href="#/merchant">Demo stores</BrandLink>}
           </nav>
           <small>Check out with each merchant for their payment methods and delivery options.{!marketplace && ' Mock Shop collections are for preview.'}</small>

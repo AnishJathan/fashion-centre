@@ -4,6 +4,10 @@ import { metrics, motion, palettes } from './mobile/src/design';
 import { phoneCoverAspect } from './mobile/src/editorial';
 import { visionRuntime } from './scripts/vision-runtime';
 
+const apiTarget = new URL(process.env.API_PROXY_TARGET || 'http://127.0.0.1:8787');
+const localApi = apiTarget.protocol === 'http:' &&
+  ['127.0.0.1', 'localhost', '[::1]'].includes(apiTarget.hostname);
+
 const variables = (values: Record<string, string | number>, unit = '') =>
   Object.entries(values)
     .map(([key, value]) => '--' + key + ':' + value + unit)
@@ -46,6 +50,10 @@ export default defineConfig({
       deny: [
         '.env',
         '.env.*',
+        '**/.dev.vars',
+        '**/.dev.vars.*',
+        '**/.wrangler/**',
+        '**/backend/**',
         '*.{crt,pem}',
         '**/.git/**',
         '**/secrets.properties',
@@ -68,13 +76,27 @@ export default defineConfig({
         '**/mobile/android/**',
         '**/mobile/ios/**',
         '**/mobile/dist/**',
-        '**/backend/target/**',
+        '**/backend/**',
+        '**/.wrangler/**',
         '**/test-results/**',
       ],
     },
 
     proxy: {
-      '/api': process.env.API_PROXY_TARGET || 'http://localhost:8081',
+      '/api': {
+        target: apiTarget.href,
+        changeOrigin: true,
+        configure(proxy) {
+          if (!localApi) return;
+          proxy.on('proxyReq', (outgoing, request) => {
+            const { host, origin } = request.headers;
+            // The local Worker sees the upstream port in the request URL.
+            if (host && origin === 'http://' + host) {
+              outgoing.setHeader('Origin', apiTarget.origin);
+            }
+          });
+        },
+      },
     },
   },
 

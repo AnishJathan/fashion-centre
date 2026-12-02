@@ -4,31 +4,32 @@ This Expo / React Native client supports Android and iOS. It includes a custom v
 
 ## Run on Android over USB
 
-1. From the repository root, package and start the credential-free API.
+1. From the repository root, install dependencies and start the local Cloudflare Worker.
    ```sh
-   mvn -B -f backend/pom.xml package
+   npm ci
+   npm ci --prefix cloudflare
    npm run dev:api
    ```
 2. Connect and unlock the phone. Enable USB debugging, accept the trust prompt, and confirm that `adb devices` lists the phone as `device`.
 3. Set the API origin in `mobile/.env.local`. If the file already exists, update just this setting.
    ```dotenv
-   EXPO_PUBLIC_API_URL=http://127.0.0.1:8082
+   EXPO_PUBLIC_API_URL=http://127.0.0.1:8787
    ```
 4. From a separate terminal in the repository root, install and run the mobile client.
    ```sh
-   adb reverse tcp:8082 tcp:8082
+   adb reverse tcp:8787 tcp:8787
    cd mobile
    npm ci
    npm run android -- --device
    ```
-   Keep Metro, the demo API, and USB connected. Re-run the port forwarding command after reconnecting if needed.
-5. Choose **Continue as guest** on the sign-in screen, then open **Choose a demo store**. Enable **Mock Shop** or **Elysian Thread** to populate the catalogue.
+   Keep Metro, the local Worker, and USB connected. Re-run the port forwarding command after reconnecting if needed.
+5. Choose **Continue as guest** on the sign-in screen. **Mock Shop** and **Elysian Thread** appear in the store directory.
 
-For iOS, configure a reachable API origin and run `npm run ios` on a Mac with Xcode. A physical iPhone requires signing configuration. For live account features on either platform, set `EXPO_PUBLIC_API_URL` to the configured backend HTTPS origin and restart Metro. This value is public and bundled with the app. Keep all secrets on the server. [Full backend setup](../backend/README.md)
+For the iOS Simulator, use the same local Worker URL and run `npm run ios` on a Mac with Xcode. A physical iPhone requires signing configuration and a reachable HTTPS API. For live account features on either platform, set `EXPO_PUBLIC_API_URL` to the deployed Worker’s HTTPS origin and restart Metro. Expo bundles this public URL with the app. Keep all secrets on the Worker. [Cloudflare backend setup](../cloudflare/README.md)
 
 The [design guide](../docs/design.md) describes the shared tokens, navigation and discovery controls.
 
-Shopper sign-in offers Google and WhatsApp. The country picker searches by name, ISO abbreviation or calling code. Merchants use **Merchant sign-in with Shopify** or the brand-owner dashboard. Both providers use the system browser and return to the installed app. Rebuild the native app when adding the Expo WebBrowser module. [Provider setup and callback URLs](../backend/README.md#google-and-shopify-sign-in)
+Shopper sign-in offers Google, WhatsApp and Apple when the backend reports it is configured. The country picker searches by name, ISO abbreviation or calling code. Merchants open **For stores** and sign in with Shopify. Google, Apple and Shopify use the system browser and return to the installed app. [Provider setup and callback URLs](../cloudflare/README.md#provider-setup)
 
 ## Code map
 
@@ -61,4 +62,8 @@ Open a successful **Verify Fashion Centre** run in GitHub Actions. Its artifacts
 
 Install the Android preview with `adb install -r app-release.apk` on a compatible device. Android requires matching signing keys for in-place updates. For iOS, extract FashionCentre-simulator.zip and drag FashionCentre.app onto a booted Apple Silicon Simulator.
 
+To build the same Android preview on macOS or Linux, set `JAVA_HOME` to JDK 17, configure the Android SDK and run `npm run build:preview:android` from `mobile/`. The build uses the installed JDK and writes the APK to `android/app/build/outputs/apk/release/app-release.apk`.
+
 For a signed device or store build, run EAS CLI from this directory under the team Expo account. Link the team project with `eas init` on first setup. Use `eas build --profile preview --platform ios` for registered iPhones or `eas build --profile production --platform all` for the Play Store AAB and App Store IPA. Device and store distribution require the team's signing credentials. Keep them in the build service.
+
+Preview, TestFlight, and production builds use the same Cloudflare API origin. The current app returns from provider sign-in at `fashioncentre-app://auth/complete` so Android opens the correct app when a preview is also installed. Deploy the matching Worker before distributing the current native build. Older copies continue to use `fashioncentre://auth/complete`.

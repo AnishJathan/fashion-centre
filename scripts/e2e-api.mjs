@@ -5,7 +5,8 @@ const port = Number(process.argv[2] ?? 18082);
 const readiness = {
     ready: false,
     connected: false,
-    connections: [],
+    marketplace: true,
+    published: false,
     blockers: [
         'Authenticated brand-owner sign-in and brand membership are not configured.',
         'Shopify app installation is not configured in browser tests.',

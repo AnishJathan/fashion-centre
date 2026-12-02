@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  merchantReadinessBlockers,
+  parseMerchantReadiness,
   shopifyDomain,
   stackSettingsControls,
 } from "../src/settingsPresentation.ts";
@@ -40,32 +40,24 @@ test("merchant domain checks remain format-only and accept canonical Shopify hos
   }
 });
 
-test("merchant readiness accepts only explicitly disconnected, not-ready responses", () => {
-  assert.deepEqual(
-    merchantReadinessBlockers({
-      ready: false,
-      connected: false,
-      blockers: ["Configure OAuth"],
-    }),
-    ["Configure OAuth"],
-  );
-  assert.deepEqual(
-    merchantReadinessBlockers({ ready: false, connected: false, blockers: [] }),
-    [],
-  );
+test("merchant readiness validates the Worker response", () => {
+  const blocked = { ready: false, connected: false, published: false, blockers: ["Configure OAuth"] };
+  const published = { ready: true, connected: true, published: true, blockers: [] };
+  assert.deepEqual(parseMerchantReadiness(blocked), blocked);
+  assert.deepEqual(parseMerchantReadiness(published), published);
   for (const response of [
     null,
     [],
     "ready",
     {},
-    { ready: true, connected: false, blockers: [] },
-    { ready: false, connected: true, blockers: [] },
-    { ready: false, connected: false, blockers: [1] },
-    { ready: false, connected: false },
-    { ready: "false", connected: false, blockers: [] },
+    { ...blocked, connected: 0 },
+    { ...blocked, published: undefined },
+    { ...blocked, blockers: [1] },
+    { ...blocked, blockers: undefined },
+    { ...blocked, ready: "false" },
   ]) {
     assert.throws(
-      () => merchantReadinessBlockers(response),
+      () => parseMerchantReadiness(response),
       /Invalid readiness response/,
     );
   }

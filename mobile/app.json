@@ -1,8 +1,9 @@
+
 {
   "expo": {
     "name": "Fashion Centre",
     "slug": "fashion-centre",
-    "scheme": "fashioncentre",
+    "scheme": ["fashioncentre-app", "fashioncentre"],
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -11,7 +12,7 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       },
-      "bundleIdentifier": "com.fashioncentre.preview",
+      "bundleIdentifier": "com.fashioncentre.app",
       "icon": {
         "light": "./assets/identity/app-icon.png",
         "dark": "./assets/identity/app-icon-dark.png",
@@ -20,8 +21,7 @@
     },
     "android": {
       "predictiveBackGestureEnabled": true,
-      "package": "com.fashioncentre.preview",
-      "googleServicesFile": "./google-services.json",
+      "package": "com.fashioncentre.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/identity/adaptive-foreground.png",
         "monochromeImage": "./assets/identity/adaptive-foreground.png",
@@ -32,7 +32,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Choose a photo for your private Fashion Centre preview or account photo.",
+          "photosPermission": false,
           "cameraPermission": "Take a full-body photo for Fashion Centre. You choose whether to upload it.",
           "microphonePermission": false
         }
@@ -52,7 +52,7 @@
           }
         }
       ],
-        "expo-web-browser",
+      "expo-web-browser",
       [
         "expo-notifications",
         {

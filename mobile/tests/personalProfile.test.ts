@@ -42,7 +42,9 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
       assert.equal(init.cache, "no-store");
       if (options.deferred) await new Promise<void>(resolve => { release = resolve; });
       if (options.error) throw Error("offline");
-      return { ok: !options.signedOut, status: options.signedOut ? 401 : 200, json: async () => ({ id: "account-a", firstName: "", phone: "+61 •••• 123" }) };
+      return { ok: !options.signedOut, status: options.signedOut ? 401 : 200, json: async () => ({
+        id: "account-a", firstName: "", phone: "•••• 123", phoneNumber: "+12025550123", email: "shopper@example.test",
+      }) };
     },
     ...Object.fromEntries(["ProfileOptions", "Screen", "View", "Text", "Icon", "Body", "Button", "ActivityIndicator", "Image", "ProfileNotice", "CompletedLook", "ActivePersonalProfile"].map(key => [key, key])),
   };
@@ -69,7 +71,10 @@ test("profile shows loading then a truthful session-empty state with Try On dest
   const tryOn = all(screen, "Button").find(button => button.props.label === "Try on a piece")!;
   tryOn.props.onPress();
   assert.deepEqual(h.routes, [{ name: "prepare" }]);
-  assert.deepEqual(h.reads, ["/api/auth/me"]);
+  assert.deepEqual(h.reads, ["/api/auth/me?include=contact"]);
+  const account = all(screen, "ProfileOptions")[0].props.account;
+  assert.equal(account.phoneNumber, "+12025550123");
+  assert.equal(account.email, "shopper@example.test");
 });
 
 test("signed-out and offline profile never show results; account actions and retry remain explicit", async () => {
@@ -167,7 +172,7 @@ test("profile gallery fits exact gaps at 320px, phone and tablet widths and larg
       else assert.equal(card.props.style.width * columns + (columns - 1) * 10, gridWidth);
       assert.equal(all(screen, "CompletedLook").length, 1);
       assert.match(text(screen), /This list clears when you sign out or restart the app/);
-      assert.deepEqual(h.reads, ["/api/auth/me"]);
+      assert.deepEqual(h.reads, ["/api/auth/me?include=contact"]);
     }
   }
 });

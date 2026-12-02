@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import {
-  merchantReadinessBlockers,
-  shopifyDomain,
-} from "../src/settingsPresentation.ts";
+import * as settingsPresentation from "../src/settingsPresentation.ts";
 
 // Exercise the screen's real event handlers with native and storage boundaries
 // injected. This does not replace native layout or assistive-technology testing.
@@ -26,7 +23,8 @@ const code = ts.transpileModule(
 function harness(
   name: "profile" | "settings" | "owner",
   overrides: Record<string, any> = {},
-  readiness: unknown = { ready: false, connected: false, blockers: [] },
+  readiness: unknown = { ready: false, connected: false, published: false, blockers: [] },
+  merchant: { shop: string; publishResponse: Response } | null = null,
 ) {
   const state: unknown[] = [];
   const refs: { current: any }[] = [];
@@ -109,10 +107,11 @@ function harness(
     "./state": { useApp: () => app },
     "./PersonalProfile": { PersonalProfile: (props: any) => ({ type: "PersonalProfile", props, children: [] }) },
     "./core/browserSignIn": {browserSignIn: async () => {}},
-    "./core/providerSignIn": {merchantSession: async () => ""},
+    "./core/providerSignIn": {merchantSession: async () => merchant?.shop ?? ""},
     "./core/api": {
       apiFetch: async (path: string) => {
         reads.push(path);
+        if (path === "/api/merchant/shopify/publish" && merchant) return merchant.publishResponse;
         return { ok: true, json: async () => readiness };
       },
     },
@@ -136,7 +135,7 @@ function harness(
       "SettingsGroup",
       "SettingsRow",
     ]),
-    "./settingsPresentation": { merchantReadinessBlockers, shopifyDomain },
+    "./settingsPresentation": settingsPresentation,
   };
   const module = { exports: {} as Record<string, any> };
   new Function("require", "exports", code)((key: string) => {
@@ -287,6 +286,7 @@ test("merchant domain validation never enables connection or starts authorizatio
     find(screen, "Button", "Connect Shopify · Setup required").props.disabled,
     true,
   );
+  assert.equal(find(screen, "Button", "Sign in with Shopify").props.disabled, true);
   assert.equal(all(screen, "Status")[0].props.error, false);
   assert.match(
     all(screen, "Status")[0].props.message,
@@ -300,7 +300,33 @@ test("merchant domain validation never enables connection or starts authorizatio
   cleanUp();
 });
 
-test("merchant rejects an unexpected ready response and ignores an aborted response", async () => {
+test("locked Shopify publication leaves the merchant signed in and shows the error in Your storefront", async () => {
+  const message = "Shopify has locked this store’s Online Store channel.";
+  const h = harness(
+    "owner",
+    {},
+    { ready: true, connected: true, blockers: [], marketplace: true, published: false },
+    {
+      shop: "locked-shop.myshopify.com",
+      publishResponse: Response.json({ code: "shopify_storefront_locked", message }, { status: 409 }),
+    },
+  );
+  h.render();
+  for (const effect of h.effects) effect();
+  await flush();
+
+  await find(h.render(), "Button", "Publish store").props.onPress();
+  const screen = h.render();
+  const [authGroup, storefrontGroup] = all(screen, "SettingsGroup").filter(group =>
+    ["Merchant sign-in", "Your storefront"].includes(group.props.title),
+  );
+  assert.ok(find(authGroup, "Button", "Sign out of merchant account"));
+  assert.deepEqual(all(authGroup, "Status"), []);
+  assert.equal(find(storefrontGroup, "Status").props.message, message);
+  assert.equal(h.reads.filter(path => path === "/api/merchant/shopify/publish").length, 1);
+});
+
+test("merchant rejects a malformed readiness response and ignores an aborted response", async () => {
   const h = harness(
     "owner",
     {},

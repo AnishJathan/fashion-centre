@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "dev:api": "sh scripts/start-demo-api.sh",
+    "dev:api": "npm run build && npm --prefix cloudflare run dev --",
     "build": "tsc --noEmit && vite build",
     "check:bundle": "node scripts/check-bundle.mjs",
     "preview": "vite preview --host 127.0.0.1",

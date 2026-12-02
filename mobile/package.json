@@ -12,6 +12,7 @@
     "export": "expo export --platform ios --output-dir dist/ios && expo export --platform android --output-dir dist/android",
     "verify": "npm run typecheck && npm test && npm run export",
     "test:native-quality": "sh tests/native-java/run.sh",
+    "build:preview:android": "sh scripts/build-android-preview.sh",
     "prebuild": "expo prebuild --no-install"
   },
   "dependencies": {

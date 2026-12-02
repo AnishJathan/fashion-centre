@@ -37,8 +37,6 @@ export function validateApiBase(
 }
 
 export function apiUrl(path: string): string {
-  console.log("API URL:", process.env.EXPO_PUBLIC_API_URL);
-  console.log("Development mode:", __DEV__);
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\"))
     throw new Error("API paths must be relative to the configured backend.");
   return (

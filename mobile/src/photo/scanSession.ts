@@ -1,7 +1,7 @@
 import { CaptureGate, type PhotoFeedback } from "./quality.ts";
-/** iOS permission sheets temporarily mark the app inactive. Do not close the first scan for that sheet. */
+/** The camera permission prompt can temporarily interrupt the scanner on either OS. */
 export function shouldStopScanner(state: string, permissionPending: boolean) {
-  return state === 'background' || state === 'inactive' && !permissionPending;
+  return !permissionPending && (state === 'background' || state === 'inactive');
 }
 /** One serialized camera check. All temporary images remain caller-private and are cleaned,
  * including capture/analysis results arriving after the screen has closed. */

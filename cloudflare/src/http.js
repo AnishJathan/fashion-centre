@@ -12,14 +12,18 @@ export function readCookie(req,name) { return (req.headers.get('Cookie')||'').sp
 export const shopPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com$/;
 export async function identity(req,env,kind) {
   const key=readCookie(req,kind==='google'?'fc_session':'fc_merchant');
-  const row=key && await env.DB.prepare('SELECT subject FROM sessions WHERE hash=? AND kind=? AND expires>?').bind(await digest(key),kind,now()).first();
+  const row=key && await env.DB.prepare(`SELECT subject FROM sessions WHERE hash=? AND kind=? AND expires>?
+    AND (kind!='google' OR EXISTS (SELECT 1 FROM users WHERE id=subject))`).bind(await digest(key),kind,now()).first();
   if(!row) fail(401,'Please sign in.');
   return row.subject;
 }
 export async function session(env,kind,subject,expires) {
   const key=random(), ttl=expires-now();
   if(ttl<=0) fail(401,'Sign-in expired.');
-  await env.DB.prepare('INSERT INTO sessions VALUES (?,?,?,?)').bind(await digest(key),kind,subject,expires).run();
+  const inserted=await env.DB.prepare(`INSERT INTO sessions (hash,kind,subject,expires)
+    SELECT ?,?,?,? WHERE ?!='google' OR EXISTS (SELECT 1 FROM users WHERE id=?)`)
+    .bind(await digest(key),kind,subject,expires,kind,subject).run();
+  if(!inserted.meta.changes)fail(401,'Please sign in.');
   return cookie(kind==='google'?'fc_session':'fc_merchant',key,ttl);
 }
 export async function validMac(secret,message,signature) {

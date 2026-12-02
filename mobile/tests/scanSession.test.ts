@@ -95,4 +95,10 @@ test("closed session never opens camera and cancellation after normalization cle
   assert.ok(p.removed.includes("file://normalized"));
 });
 
-test("permission sheet does not cancel first scan, real background does",()=>{assert.equal(shouldStopScanner("inactive",true),false);assert.equal(shouldStopScanner("inactive",false),true);assert.equal(shouldStopScanner("background",true),true);assert.equal(shouldStopScanner("active",false),false);});
+test("permission prompts keep the scanner open and backgrounding closes an active scan", () => {
+  for (const state of ["inactive", "background"]) {
+    assert.equal(shouldStopScanner(state, true), false);
+    assert.equal(shouldStopScanner(state, false), true);
+  }
+  assert.equal(shouldStopScanner("active", false), false);
+});

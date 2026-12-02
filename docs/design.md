@@ -28,7 +28,7 @@ The header and launcher use the same [DM Serif Text F outline](../mobile/src/bra
 
 ## Release verification
 
-The shopper screen offers Google and WhatsApp with a searchable country-code picker. The merchant dashboard uses Shopify Admin sign-in. Web, iOS and Android use the same country choices and calling-code validation. The credential-free demo exposes sample catalogues and local shopping. For live sign-in, configure the [provider callbacks](../backend/README.md#google-and-shopify-sign-in) and verify account access with the intended services. Store installation, Apple sign-in and physical-device camera acceptance still require separate release work.
+The shopper screen offers Google, WhatsApp with a searchable country-code picker, and Apple when configured. The merchant dashboard uses Shopify sign-in. Web, iOS and Android use the same country choices and calling-code validation. The local Worker serves sample catalogues for guest shopping. For live sign-in, configure the provider callbacks on the deployed Worker. [Cloudflare provider setup](../cloudflare/README.md#provider-setup)
 
 ## Try On studio
 
@@ -36,4 +36,4 @@ The studio shows up to 16 recently opened products and stores in each browser or
 
 ## Shopper profile
 
-Profile brings together the shopper’s account, shopping shortcuts, try-on photo, followed stores, preferences and help. Name edits go to the signed-in account. Local orders, bags, follows, preferences and backups use device storage. Store checkouts collect delivery addresses and payment details. The shared FAQ lives in `mobile/src/core/profileOptions.ts`.
+Profile brings together the shopper’s account, shopping shortcuts, try-on photo, followed stores, preferences and help. Account shows the shopper’s name, phone number and email. It uses the contact details available from sign-in and labels missing fields **Not provided**. Name edits go to the signed-in account. Local orders, bags, follows, preferences and backups use device storage. Store checkouts collect delivery addresses and payment details. The shared FAQ lives in `mobile/src/core/profileOptions.ts`.

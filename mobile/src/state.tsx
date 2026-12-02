@@ -13,7 +13,6 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { readStorefront } from "./core/catalogue.ts";
 import { NativeStorage } from "./core/storage.ts";
-import { apiFetch } from "./core/api.ts";
 import {
   COMMERCE_KEY,
   commerceReducer,
@@ -78,53 +77,6 @@ export interface AppState extends Snapshot {
   exportBackup(): Promise<void>;
 }
 
-interface ShopifyOption {
-  name: string;
-  value: string;
-}
-
-interface ShopifyVariant {
-  id: string;
-  title: string;
-  available: boolean;
-  price: string;
-  currency: string;
-  options?: ShopifyOption[];
-}
-
-interface ShopifyProduct {
-  id: string;
-  title: string;
-  handle?: string;
-  description?: string;
-  imageUrl?: string;
-  imageAlt?: string;
-  price?: string;
-  currency?: string;
-  productUrl?: string;
-  variants?: ShopifyVariant[];
-  moreVariants?: boolean;
-}
-
-interface ShopifyCatalogueResponse {
-  products?: ShopifyProduct[];
-}
-
-interface ShopifyReadinessResponse {
-  connected?: boolean;
-  connections?: Array<{
-    brandId?: string;
-    brandName?: string;
-    name?: string;
-    shop?: string;
-    shopName?: string;
-  }>;
-  brandId?: string;
-  brandName?: string;
-  shop?: string;
-  shopName?: string;
-}
-
 const Context = createContext<AppState | null>(null);
 const repository = new NativeStorage(AsyncStorage);
 
@@ -140,106 +92,6 @@ const message = (error: unknown) =>
   error instanceof Error
     ? error.message
     : "Device data could not be saved. Reload and try again.";
-
-function getShopifyBrandId(
-  readiness: ShopifyReadinessResponse,
-): string | null {
-  return (
-    readiness.connections?.find((connection) => connection.brandId)
-      ?.brandId ??
-    readiness.brandId ??
-    null
-  );
-}
-
-function mapShopifyProduct(
-  product: ShopifyProduct,
-  brandId: string,
-  brandName: string,
-): Product {
-  const variants = (product.variants ?? []).map((variant) => ({
-    key: `${brandId}:${variant.id}`,
-    id: variant.id,
-    title: variant.title || "Default",
-    available: variant.available,
-    amount: Number(variant.price ?? product.price ?? 0),
-    currency: variant.currency || product.currency || "INR",
-    options: Object.fromEntries(
-      (variant.options ?? []).map((option) => [
-        option.name,
-        option.value,
-      ]),
-    ),
-  }));
-
-  return {
-    id: `${brandId}:${product.id}`,
-    brandId,
-    brandName,
-    name: product.title,
-    description: product.description ?? "",
-    category: "Shopify",
-    image: product.imageUrl ?? "",
-    variants,
-    moreVariants: product.moreVariants ?? false,
-  };
-}
-
-async function loadConnectedShopify(): Promise<Brand[]> {
-  try {
-    const readinessResponse = await apiFetch(
-      "/api/merchant/shopify/readiness",
-    );
-
-    if (!readinessResponse.ok) return [];
-
-    const readiness =
-      (await readinessResponse.json()) as ShopifyReadinessResponse;
-
-    const brandId = getShopifyBrandId(readiness);
-
-    if (!brandId) return [];
-
-    const productsResponse = await apiFetch(
-      "/api/merchant/shopify/products?limit=50",
-    );
-
-    if (!productsResponse.ok) return [];
-
-    const catalogue =
-      (await productsResponse.json()) as ShopifyCatalogueResponse;
-
-    const connection = readiness.connections?.find(
-      (item) => item.brandId === brandId,
-    );
-
-    const brandName =
-      connection?.brandName ??
-      connection?.name ??
-      readiness.brandName ??
-      connection?.shopName ??
-      readiness.shopName ??
-      connection?.shop ??
-      readiness.shop ??
-      "Connected Shopify Store";
-
-    const products = (catalogue.products ?? []).map((product) =>
-      mapShopifyProduct(product, brandId, brandName),
-    );
-
-    return [
-      {
-        id: brandId,
-        name: brandName,
-        image: products.find((product) => product.image)?.image ?? "",
-        products,
-        more: false,
-      },
-    ];
-  } catch {
-    return [];
-  }
-}
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
@@ -259,7 +111,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const generation = useRef(0);
   const catalogueAbort = useRef<AbortController | null>(null);
   const liveProducts = useRef<Product[]>([]);
-  const liveShopifyBrandIds = useRef<string[]>([]);
   const scheme = useColorScheme();
 
   function publish(next: Snapshot) {
@@ -271,7 +122,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     generation.current++;
     catalogueAbort.current?.abort();
     liveProducts.current = [];
-    liveShopifyBrandIds.current = [];
 
     if (mounted.current) {
       setDirectoryLoading(true);
@@ -366,7 +216,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setCatalogueError("");
     setBrands([]);
     liveProducts.current = [];
-    liveShopifyBrandIds.current = [];
 
     const saved = current.current.registrations;
 
@@ -415,10 +264,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         publishErrors();
       },
-      async (results) => {
+      (results) => {
         if (!valid()) return;
 
-        const demoBrands = results.flatMap((r) =>
+        const loadedBrands = results.flatMap((r) =>
           r.status === "fulfilled" ? [r.value] : [],
         );
 
@@ -428,34 +277,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             : [],
         );
 
-        try {
-          const shopifyBrands = await loadConnectedShopify();
-
-          if (!valid()) return;
-
-          const combinedBrands = [
-            ...demoBrands,
-            ...shopifyBrands,
-          ];
-
-          setBrands(combinedBrands);
-
-          liveProducts.current = combinedBrands.flatMap(
-            (brand) => brand.products,
-          );
-
-          liveShopifyBrandIds.current = shopifyBrands.map(
-            (brand) => brand.id,
-          );
-        } catch {
-          if (!valid()) return;
-
-          setBrands(demoBrands);
-
-          liveProducts.current = demoBrands.flatMap(
-            (brand) => brand.products,
-          );
-        }
+        setBrands(loadedBrands);
+        liveProducts.current = loadedBrands.flatMap((brand) => brand.products);
 
         publishErrors();
         setCatalogueLoading(false);
@@ -570,10 +393,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           current.current.registrations.find((s) => s.id === id)
             ?.enabled ?? publishedIds.includes(id);
 
-        const isConnectedShopifyStore =
-          liveShopifyBrandIds.current.includes(id);
-
-        if (!isEnabledStore && !isConnectedShopifyStore) {
+        if (!isEnabledStore) {
           throw new Error(
             "Enable this store before adding items or checking out.",
           );

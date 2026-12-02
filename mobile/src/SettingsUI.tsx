@@ -88,11 +88,24 @@ export function SettingsRow({
   label: string;
   detail?: string;
   count?: number;
-  onPress: () => void;
+  onPress?: () => void;
   busy?: boolean;
   icon?: IconName;
 }) {
   const p = usePalette();
+  const content = (
+    <>
+      {icon && <View style={styles.leadingIcon}><Icon name={icon} size={21} /></View>}
+      <View style={styles.rowCopy}>
+        <Text style={[styles.rowLabel, { color: p.text }]}>{label}</Text>
+        {detail && <Text style={[styles.detail, { color: p.muted }]}>{detail}</Text>}
+      </View>
+      {count !== undefined && (
+        <Text style={[styles.count, { color: p.accent, backgroundColor: p.tint }]}>{count}</Text>
+      )}
+    </>
+  );
+  if (!onPress) return <View style={styles.row}>{content}</View>;
   return (
     <Pressable
       accessibilityRole="button"
@@ -107,20 +120,7 @@ export function SettingsRow({
         { backgroundColor: pressed ? p.tint : "transparent" },
       ]}
     >
-      {icon && <View style={styles.leadingIcon}><Icon name={icon} size={21} /></View>}
-      <View style={styles.rowCopy}>
-        <Text style={[styles.rowLabel, { color: p.text }]}>{label}</Text>
-        {detail && (
-          <Text style={[styles.detail, { color: p.muted }]}>{detail}</Text>
-        )}
-      </View>
-      {count !== undefined && (
-        <Text
-          style={[styles.count, { color: p.accent, backgroundColor: p.tint }]}
-        >
-          {count}
-        </Text>
-      )}
+      {content}
       {busy ? <ActivityIndicator color={p.accent} /> : <Chevron />}
     </Pressable>
   );
