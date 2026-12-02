@@ -38,11 +38,9 @@ jobs:
         working-directory: mobile
         env:
           EXPO_TOKEN: ${{ secrets.FASHION_CENTRE_EXPO_TOKEN }}
-          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ -z "$EXPO_TOKEN" ]; then
             echo '::notice::TestFlight delivery needs the FASHION_CENTRE_EXPO_TOKEN repository secret.'
             exit 0
           fi
-          npx --yes eas-cli@27.11.0 workflow:run .eas/workflows/testflight.yml \
-            --non-interactive --wait --git-branch main --git-commit-hash "$VERIFIED_SHA"
+          npx --yes eas-cli@27.11.0 workflow:run .eas/workflows/testflight.yml --non-interactive --wait
