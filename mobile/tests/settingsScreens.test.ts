@@ -134,8 +134,14 @@ function harness(
       "SettingsDivider",
       "SettingsGroup",
       "SettingsRow",
+      "SettingsToggle",
     ]),
     "./settingsPresentation": settingsPresentation,
+    "./services/notifications": {
+    getStoredPushToken: async () => null,
+    registerForPushNotifications: async () => "ExponentPushToken[test]",
+    unregisterStoredPushNotifications: async () => {},
+  },
   };
   const module = { exports: {} as Record<string, any> };
   new Function("require", "exports", code)((key: string) => {
