@@ -37,7 +37,9 @@ async function apple(path, method = 'GET', body) {
   if (!response.ok) {
     const { errors } = await response.json().catch(() => ({}));
     const code = errors?.[0]?.code ?? 'UNKNOWN';
-    throw new Error(`App Store Connect ${method} ${path.split('?')[0]} returned ${response.status} (${code}).`);
+    const error = new Error(`App Store Connect ${method} ${path.split('?')[0]} returned ${response.status} (${code}).`);
+    error.code = code;
+    throw error;
   }
   return response.status === 204 ? undefined : (await response.json()).data;
 }
@@ -91,16 +93,22 @@ if (!notes.some((note) => note.attributes.locale === 'en-US')) {
   });
 }
 
-const groups = await apple(`${buildPath}/relationships/betaGroups?limit=200`);
+const { relationships } = await apple(`${buildPath}?include=betaGroups`);
+const groups = relationships.betaGroups?.data ?? [];
 if (!groups.some((entry) => entry.id === groupId)) {
   await apple(`betaGroups/${groupId}/relationships/builds`, 'POST', { data: [buildLink] });
 }
 
 const { externalBuildState } = (await apple(`${buildPath}/buildBetaDetail`)).attributes;
 if (externalBuildState === 'READY_FOR_BETA_SUBMISSION') {
-  await apple('betaAppReviewSubmissions', 'POST', {
-    data: { type: 'betaAppReviewSubmissions', relationships: { build: { data: buildLink } } },
-  });
+  try {
+    await apple('betaAppReviewSubmissions', 'POST', {
+      data: { type: 'betaAppReviewSubmissions', relationships: { build: { data: buildLink } } },
+    });
+  } catch (error) {
+    if (error.code !== 'ENTITY_UNPROCESSABLE.ANOTHER_BUILD_IN_REVIEW') throw error;
+    throw new Error(`${APP_VERSION} (${BUILD_NUMBER}) is assigned to ${groupName}. Retry delivery after Apple finishes reviewing the earlier ${APP_VERSION} build.`, { cause: error });
+  }
   console.log(`Submitted ${APP_VERSION} (${BUILD_NUMBER}) to Apple Beta App Review for ${groupName}.`);
 } else if (externalBuildState === 'BETA_APPROVED') {
   await apple('buildBetaNotifications', 'POST', {
