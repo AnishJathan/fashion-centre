@@ -1,9 +1,5 @@
 name: Fashion Centre iOS TestFlight
 
-on:
-  push:
-    branches: [main]
-
 concurrency:
   group: fashion-centre-testflight
   queue: max
