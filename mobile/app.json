@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "Fashion Centre",
@@ -52,7 +53,13 @@
           }
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": true
+        }
+      ]
     ],
     "platforms": [
       "ios",

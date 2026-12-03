@@ -5,6 +5,7 @@ import {photos} from './photos.js';
 import {deleteAccount, retryAccountDeletions} from './privacy.js';
 import {expireTryOnRecords} from './try-on-limits.js';
 import {fail,json,now} from './http.js';
+import { notifications } from './notifications.js';
 
 export default {
   async fetch(req,env,ctx){
@@ -18,6 +19,7 @@ export default {
       if(path==='/api/auth/logout')return await oauth(req,env,'google','logout');
       if(path==='/api/auth/me'&&req.method==='DELETE')return await deleteAccount(req,env,ctx);
       if(path.startsWith('/api/auth/'))return await account(req,env,path);
+      if(path.startsWith('/api/notifications/'))return await notifications(req,env,path);
       if(path.startsWith('/api/merchant/')||path.startsWith('/api/integrations/'))return await marketplace(req,env,path);
       if(path==='/api/users/me/photo'||path.startsWith('/api/try-on/'))return await photos(req,env,path);
       return json({message:'Unknown endpoint.'},404);

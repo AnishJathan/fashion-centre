@@ -20,6 +20,7 @@ import {
 import {
   FollowedStoreRow,
   SettingsChoice,
+  SettingsToggle,
   SettingsContent,
   SettingsDivider,
   SettingsGroup,
@@ -32,6 +33,12 @@ import {
   storefrontRetryMessage,
   type MerchantReadiness,
 } from "./settingsPresentation";
+
+import {
+  getStoredPushToken,
+  registerForPushNotifications,
+  unregisterStoredPushNotifications,
+} from "./services/notifications";
 
 type Props = { route: Route; navigate: (r: Route) => void; back: () => void };
 const styles = ["", "Everyday", "Minimal", "Statement"].map((value) => ({
@@ -66,6 +73,9 @@ function Preferences({ navigate, route }: Pick<Props, "navigate" | "route">) {
   const [preferences, setPreferences] = useState(a.commerce.preferences);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const [notificationMessage, setNotificationMessage] = useState("");
   const [exporting, setExporting] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [unfollowing, setUnfollowing] = useState<string[]>([]);
@@ -79,6 +89,27 @@ function Preferences({ navigate, route }: Pick<Props, "navigate" | "route">) {
     () => setPreferences(a.commerce.preferences),
     [a.commerce.preferences],
   );
+
+  useEffect(() => {
+    let active = true;
+
+    void getStoredPushToken()
+      .then((token) => {
+        if (active) {
+          setNotificationsEnabled(!!token);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setNotificationMessage("Could not load notification settings.");
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const toggle = (name: string) =>
     setExpanded((current) => (current === name ? null : name));
   const updatePreference = (key: "style" | "fit", value: string) => {
@@ -115,6 +146,35 @@ function Preferences({ navigate, route }: Pick<Props, "navigate" | "route">) {
       setUnfollowing([...followOperations.current]);
     });
   };
+
+
+  const toggleNotifications = async (enabled: boolean) => {
+    if (notificationBusy) return;
+
+    setNotificationBusy(true);
+    setNotificationMessage("");
+
+    try {
+      if (enabled) {
+        await registerForPushNotifications();
+        setNotificationsEnabled(true);
+        setNotificationMessage("Notifications enabled on this device.");
+      } else {
+        await unregisterStoredPushNotifications();
+        setNotificationsEnabled(false);
+        setNotificationMessage("Notifications disabled on this device.");
+      }
+    } catch (error) {
+      setNotificationMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not update notification settings.",
+      );
+    } finally {
+      setNotificationBusy(false);
+    }
+  };
+
   return (
     <Screen contentContainerStyle={{ maxWidth: 680, gap: 6 }}>
       <View style={{ gap: 4, paddingTop: 4, paddingBottom: 8 }}>
@@ -181,6 +241,41 @@ function Preferences({ navigate, route }: Pick<Props, "navigate" | "route">) {
           }}
         />
       </SettingsGroup>
+
+    <SettingsGroup
+      title="Notifications"
+      footer="Manage push notifications on this device. Sign in is required to register your device."
+    >
+      <SettingsToggle
+        icon="alert-circle"
+        label="Push notifications"
+        detail={
+          notificationBusy
+            ? "Updating notification settings…"
+            : notificationsEnabled
+              ? "Notifications are enabled"
+              : "Notifications are disabled"
+        }
+        value={notificationsEnabled}
+        onChange={toggleNotifications}
+        disabled={notificationBusy}
+      />
+      {!!notificationMessage && (
+        <SettingsContent>
+          <Status
+            message={notificationMessage}
+            error={
+              notificationMessage.toLowerCase().includes("could not") ||
+              notificationMessage.toLowerCase().includes("failed") ||
+              notificationMessage.toLowerCase().includes("permission") ||
+              notificationMessage.toLowerCase().includes("not granted") ||
+              notificationMessage.toLowerCase().includes("sign in")
+            }
+          />
+        </SettingsContent>
+      )}
+    </SettingsGroup>
+
       <SettingsGroup title="Followed stores">
         {!a.followed.length && (
           <SettingsContent>
