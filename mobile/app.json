@@ -1,9 +1,11 @@
-
 {
   "expo": {
     "name": "Fashion Centre",
     "slug": "fashion-centre",
-    "scheme": ["fashioncentre-app", "fashioncentre"],
+    "scheme": [
+      "fashioncentre-app",
+      "fashioncentre"
+    ],
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -13,6 +15,7 @@
         "ITSAppUsesNonExemptEncryption": false
       },
       "bundleIdentifier": "com.fashioncentre.app",
+      "googleServicesFile": "./GoogleService-Info.plist",
       "icon": {
         "light": "./assets/identity/app-icon.png",
         "dark": "./assets/identity/app-icon-dark.png",
@@ -22,6 +25,7 @@
     "android": {
       "predictiveBackGestureEnabled": true,
       "package": "com.fashioncentre.app",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/identity/adaptive-foreground.png",
         "monochromeImage": "./assets/identity/adaptive-foreground.png",
@@ -58,7 +62,9 @@
         {
           "enableRemoteNotifications": true
         }
-      ]
+      ],
+      "@react-native-firebase/app",
+      "@react-native-firebase/messaging"
     ],
     "platforms": [
       "ios",
@@ -67,7 +73,7 @@
     "icon": "./assets/identity/app-icon.png",
     "extra": {
       "eas": {
-        "projectId": "750ea94d-0342-421c-ade4-2e3b95a1a227"
+        "projectId": "c2041ea9-3b1c-47f2-83ed-3088c99af280"
       }
     }
   }

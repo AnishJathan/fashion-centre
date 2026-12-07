@@ -1,13 +1,21 @@
 
+import {
+  getMessaging,
+  getToken,
+  subscribeToTopic,
+  unsubscribeFromTopic,
+  onMessage,
+  onTokenRefresh,
+} from '@react-native-firebase/messaging';
 import * as Notifications from 'expo-notifications';
-import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
-import { apiFetch } from '../core/api';
 
-const PUSH_TOKEN_KEY = 'fc.notifications.device.v1';
+const PUSH_TOKEN_KEY = 'fc.notifications.fcm.v1';
+const MARKETING_TOPIC = 'marketing';
 
-// Display notifications when the app is open.
+const messagingInstance = getMessaging();
+
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowBanner: true,
@@ -21,12 +29,38 @@ export async function getStoredPushToken(): Promise<string | null> {
   return AsyncStorage.getItem(PUSH_TOKEN_KEY);
 }
 
+const PERMISSION_PROMPTED_KEY = 'fc.notifications.permissionPrompted.v1';
+
+export async function initializePushNotifications(): Promise<void> {
+  const permission = await Notifications.getPermissionsAsync();
+
+  // If permission was already granted, register this device.
+  if (permission.status === 'granted') {
+    await registerForPushNotifications();
+    return;
+  }
+
+  // Do not repeatedly prompt customers who have already been asked.
+  const alreadyPrompted = await AsyncStorage.getItem(
+    PERMISSION_PROMPTED_KEY
+  );
+
+  if (alreadyPrompted === 'true') {
+    return;
+  }
+
+  // Record the first prompt before displaying it.
+  await AsyncStorage.setItem(PERMISSION_PROMPTED_KEY, 'true');
+
+  await registerForPushNotifications();
+}
+
 export async function registerForPushNotifications(): Promise<string> {
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
     throw new Error('Push notifications are supported only on mobile devices.');
   }
 
-    if (Platform.OS === 'android') {
+  if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('default', {
       name: 'Fashion Centre',
       importance: Notifications.AndroidImportance.MAX,
@@ -39,7 +73,8 @@ export async function registerForPushNotifications(): Promise<string> {
   let finalStatus = existingPermission.status;
 
   if (finalStatus !== 'granted') {
-    const requestedPermission = await Notifications.requestPermissionsAsync();
+    const requestedPermission =
+      await Notifications.requestPermissionsAsync();
     finalStatus = requestedPermission.status;
   }
 
@@ -47,73 +82,77 @@ export async function registerForPushNotifications(): Promise<string> {
     throw new Error('Notification permission was not granted.');
   }
 
-  const projectId =
-    Constants.expoConfig?.extra?.eas?.projectId ??
-    Constants.easConfig?.projectId;
+  const fcmToken = await getToken(messagingInstance);
 
-  if (!projectId) {
-    throw new Error('Expo EAS project ID is missing.');
+  if (!fcmToken) {
+    throw new Error('Could not generate an FCM device token.');
   }
 
-  const tokenResponse = await Notifications.getExpoPushTokenAsync({
-    projectId,
-  });
-
-  const expoPushToken = tokenResponse.data;
-
-  // Save locally first so the token can be managed later.
-  await AsyncStorage.setItem(PUSH_TOKEN_KEY, expoPushToken);
-
   try {
-    const response = await apiFetch('/api/notifications/register', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        expoPushToken,
-        platform: Platform.OS,
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error('Could not register this device for notifications.');
-    }
+    await subscribeToTopic(messagingInstance, MARKETING_TOPIC);
+    await AsyncStorage.setItem(PUSH_TOKEN_KEY, fcmToken);
+    return fcmToken;
   } catch (error) {
+    try {
+      await unsubscribeFromTopic(messagingInstance, MARKETING_TOPIC);
+    } catch {
+      // Preserve the original registration error.
+    }
+
     await AsyncStorage.removeItem(PUSH_TOKEN_KEY);
     throw error;
   }
-
-  return expoPushToken;
 }
 
 export async function unregisterPushNotifications(
-  expoPushToken: string
+  _fcmToken: string
 ): Promise<void> {
-  const response = await apiFetch('/api/notifications/unregister', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      expoPushToken,
-      platform: Platform.OS,
-    }),
-  });
+  await unsubscribeFromTopic(messagingInstance, MARKETING_TOPIC);
+  await AsyncStorage.removeItem(PUSH_TOKEN_KEY);
+}
 
-  if (!response.ok) {
-    throw new Error('Could not unregister this device.');
+export async function unregisterStoredPushNotifications(): Promise<void> {
+  try {
+    await unsubscribeFromTopic(messagingInstance, MARKETING_TOPIC);
+  } catch (error) {
+    // Keep the saved token if unsubscribe fails so the failure is visible.
+    throw error;
   }
 
   await AsyncStorage.removeItem(PUSH_TOKEN_KEY);
 }
 
-export async function unregisterStoredPushNotifications(): Promise<void> {
-  const expoPushToken = await getStoredPushToken();
+export function listenForForegroundNotifications() {
+  return onMessage(messagingInstance, async remoteMessage => {
+    const title = remoteMessage.notification?.title;
+    const body = remoteMessage.notification?.body;
 
-  if (!expoPushToken) {
-    return;
-  }
+    if (!title && !body) {
+      return;
+    }
 
-  await unregisterPushNotifications(expoPushToken);
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: title ?? 'Fashion Centre',
+        body: body ?? '',
+        sound: 'default',
+      },
+      trigger: null,
+    });
+  });
+}
+
+export function listenForTokenRefresh() {
+  return onTokenRefresh(messagingInstance, async newToken => {
+    try {
+      const savedToken = await getStoredPushToken();
+
+      if (!savedToken) return;
+
+      await subscribeToTopic(messagingInstance, MARKETING_TOPIC);
+      await AsyncStorage.setItem(PUSH_TOKEN_KEY, newToken);
+    } catch (error) {
+      console.warn('Could not refresh the marketing notification token:', error);
+    }
+  });
 }

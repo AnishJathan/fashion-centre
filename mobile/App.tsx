@@ -57,6 +57,11 @@ import {
   type Route,
   type RouteName,
 } from "./src/navigation";
+import {
+  initializePushNotifications,
+  listenForForegroundNotifications,
+  listenForTokenRefresh,
+} from "./src/services/notifications";
 
 type Params = Omit<Route, "name">;
 type Routes = { [K in RouteName]: Params | undefined };
@@ -409,6 +414,29 @@ function Navigator() {
   const reducedMotion = useReducedMotion();
   const pendingLink = useRef<Route | null>(null);
   const [viewedRoute, setViewedRoute] = useState<Route | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = listenForForegroundNotifications();
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = listenForTokenRefresh();
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    void initializePushNotifications().catch(error => {
+      console.warn('Notification initialization failed:', error);
+    });
+  }, []);
+
   function trackScreen() {
     const screen = navigationRef.getCurrentRoute();
     if (screen) setViewedRoute(cleanRoute({ ...screen.params, name: screen.name }));

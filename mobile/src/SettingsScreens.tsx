@@ -244,7 +244,7 @@ function Preferences({ navigate, route }: Pick<Props, "navigate" | "route">) {
 
     <SettingsGroup
       title="Notifications"
-      footer="Manage push notifications on this device. Sign in is required to register your device."
+      footer="Choose whether you want to receive Fashion Centre updates, offers and announcements on this device."
     >
       <SettingsToggle
         icon="alert-circle"
