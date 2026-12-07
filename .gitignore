@@ -70,3 +70,7 @@ mobile/modules/fashion-vision/android/.gradle/
 
 # Local files from the retired backend
 /backend/
+
+# Firebase configuration files
+google-services.json
+GoogleService-Info.plist

@@ -100,6 +100,7 @@ jobs:
       - run: npm run verify
       - run: npm run test:native-quality
 
+ 
   native-preview:
     name: Build ${{ matrix.platform }} preview
     needs: mobile
@@ -135,6 +136,23 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: npm ci
+
+      - name: Create Android Firebase configuration
+        if: matrix.platform == 'android'
+        env:
+          FIREBASE_ANDROID_CONFIG: ${{ secrets.FIREBASE_ANDROID_CONFIG }}
+        run: |
+          printf '%s' "$FIREBASE_ANDROID_CONFIG" > google-services.json
+          test -s google-services.json
+
+      - name: Create iOS Firebase configuration
+        if: matrix.platform == 'ios-simulator'
+        env:
+          FIREBASE_IOS_CONFIG: ${{ secrets.FIREBASE_IOS_CONFIG }}
+        run: |
+          printf '%s' "$FIREBASE_IOS_CONFIG" > GoogleService-Info.plist
+          test -s GoogleService-Info.plist
+
       - if: matrix.platform == 'android'
         name: Compile standalone ARM64 test APK
         run: |
@@ -144,6 +162,7 @@ jobs:
           # WorkManager initializes Room before the first activity is created.
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" dex code \
             --class androidx.work.impl.WorkDatabase_Impl --method '<init>()V' "$apk" > /dev/null
+
       - if: matrix.platform == 'ios-simulator'
         name: Compile and package standalone Simulator app
         run: |
@@ -156,8 +175,10 @@ jobs:
           test -s "$app/main.jsbundle"
           mkdir -p dist
           ditto -c -k --keepParent "$app" dist/FashionCentre-simulator.zip
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fashion-centre-${{ matrix.platform }}
           path: ${{ matrix.artifact }}
           if-no-files-found: error
+
