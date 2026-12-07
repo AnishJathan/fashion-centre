@@ -2,8 +2,11 @@
   "expo": {
     "name": "Fashion Centre",
     "slug": "fashion-centre",
+    "scheme": [
+      "fashioncentre-app",
+      "fashioncentre"
+    ],
     "owner": "onjisoftwares-team",
-    "scheme": ["fashioncentre-app", "fashioncentre"],
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -13,6 +16,7 @@
         "ITSAppUsesNonExemptEncryption": false
       },
       "bundleIdentifier": "com.fashioncentre.app",
+      "googleServicesFile": "./GoogleService-Info.plist",
       "icon": {
         "light": "./assets/identity/app-icon.png",
         "dark": "./assets/identity/app-icon-dark.png",
@@ -22,6 +26,7 @@
     "android": {
       "predictiveBackGestureEnabled": true,
       "package": "com.fashioncentre.app",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/identity/adaptive-foreground.png",
         "monochromeImage": "./assets/identity/adaptive-foreground.png",
@@ -45,14 +50,25 @@
         }
       ],
       [
-        "expo-build-properties",
+      "expo-build-properties",
+      {
+        "ios": {
+          "useFrameworks": "dynamic"
+        },
+        "android": {
+          "extraProguardRules": "# Room instantiates the WorkManager database by reflection during app startup.\n-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }"
+        }
+      }
+    ],
+      "expo-web-browser",
+      [
+        "expo-notifications",
         {
-          "android": {
-            "extraProguardRules": "# Room instantiates the WorkManager database by reflection during app startup.\n-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }"
-          }
+          "enableRemoteNotifications": true
         }
       ],
-      "expo-web-browser"
+      "@react-native-firebase/app",
+      "@react-native-firebase/messaging"
     ],
     "platforms": [
       "ios",

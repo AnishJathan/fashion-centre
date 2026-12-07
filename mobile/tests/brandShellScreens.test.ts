@@ -38,7 +38,11 @@ function harness(route: Route, dark = false, canGoBack = false) {
     'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider', useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) },
     'expo-font': { useFonts: () => [true, null] }, './src/Motion': { MotionProvider: 'MotionProvider', useReducedMotion: () => false },
     'expo-status-bar': { StatusBar: 'StatusBar' }, 'expo-linking': {},
-    './src/state': { AppProvider: 'AppProvider', useApp: () => app }, './src/ShoppingScreens': { ShoppingScreen: 'ShoppingScreen' }, './src/SettingsScreens': { SettingsScreen: 'SettingsScreen' }, './src/StyleAssistant.tsx': { StyleAssistant: 'StyleAssistant' }, './src/AccountScreens': { AccountScreen: 'AccountScreen' },
+    './src/state': { AppProvider: 'AppProvider', useApp: () => app }, './src/ShoppingScreens': { ShoppingScreen: 'ShoppingScreen' }, './src/SettingsScreens': { SettingsScreen: 'SettingsScreen' }, './src/services/notifications': {
+  initializePushNotifications: async () => {},
+  listenForForegroundNotifications: () => () => {},
+  listenForTokenRefresh: () => () => {},
+}, './src/StyleAssistant.tsx': { StyleAssistant: 'StyleAssistant' }, './src/AccountScreens': { AccountScreen: 'AccountScreen' },
     './src/ui': { DockInset: { Provider: 'DockInset' }, ...Object.fromEntries(['Body', 'Button', 'Icon', 'IconButton', 'PaletteProvider', 'Screen', 'Title'].map(n => [n, n])), usePalette: () => p, useReducedTransparency: () => false },
     './src/LaunchReveal': { LaunchReveal: 'LaunchReveal' },
     './src/BrandMark': { BrandMark: 'BrandMark', AppMark: 'AppMark' }, './src/design': design, './src/brandExperience': experience, './src/shellPresentation': shell, './src/navigation': navigationHelpers,
