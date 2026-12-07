@@ -66,4 +66,12 @@ To build the same Android preview on macOS or Linux, set `JAVA_HOME` to JDK 17, 
 
 For a signed device or store build, run EAS CLI from this directory under the team Expo account. Link the team project with `eas init` on first setup. Use `eas build --profile preview --platform ios` for registered iPhones or `eas build --profile production --platform all` for the Play Store AAB and App Store IPA. Device and store distribution require the team's signing credentials. Keep them in the build service.
 
+## iPhone beta releases
+
+After a successful **Verify Fashion Centre** run on `main`, [GitHub Actions](../.github/workflows/testflight.yml) starts an [Expo workflow](.eas/workflows/testflight.yml) for the verified commit. Expo builds a signed iPhone app, uploads it to the Fashion Centre App Store Connect record, and submits it to Beta App Review for the private **Initial iOS Testing** group. Manage tester membership in App Store Connect. Apple sends the initial invitation and makes later approved builds available through TestFlight.
+
+To enable delivery, configure iOS signing and an App Store Connect submission key for the `testflight` profile in Expo. Store the same key as the project’s secret file variable `ASC_TESTFLIGHT_CREDENTIALS` in the Expo Preview environment. The JSON file contains `issuerId`, `keyId`, and `privateKey` (the PEM contents of the Apple key). Save a team-scoped Expo Developer access token as the GitHub Actions repository secret `FASHION_CENTRE_EXPO_TOKEN`.
+
+Complete Test Information in App Store Connect and initialize the EAS iOS build number with the latest uploaded build number using `eas build:version:set --platform ios`. Apple may require review before an external build is available and permits one build per version in review at a time. Use the Expo workflow run to retry delivery from its failed job if Apple has an earlier build in review.
+
 Preview, TestFlight, and production builds use the same Cloudflare API origin. The current app returns from provider sign-in at `fashioncentre-app://auth/complete` so Android opens the correct app when a preview is also installed. Deploy the matching Worker before distributing the current native build. Older copies continue to use `fashioncentre://auth/complete`.
