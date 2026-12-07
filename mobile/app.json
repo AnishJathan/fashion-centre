@@ -6,6 +6,7 @@
       "fashioncentre-app",
       "fashioncentre"
     ],
+    "owner": "onjisoftwares-team",
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -73,7 +74,7 @@
     "icon": "./assets/identity/app-icon.png",
     "extra": {
       "eas": {
-        "projectId": "c2041ea9-3b1c-47f2-83ed-3088c99af280"
+        "projectId": "af936966-8202-4307-8ce4-97a4ea2a36ed"
       }
     }
   }

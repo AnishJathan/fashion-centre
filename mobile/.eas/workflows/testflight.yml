@@ -1,0 +1,33 @@
+name: Fashion Centre iOS TestFlight
+
+concurrency:
+  group: fashion-centre-testflight
+  queue: max
+
+jobs:
+  build_ios:
+    name: Build signed iPhone app
+    type: build
+    params:
+      platform: ios
+      profile: testflight
+
+  upload_ios:
+    name: Upload to App Store Connect
+    type: submit
+    needs: [build_ios]
+    params:
+      build_id: ${{ needs.build_ios.outputs.build_id }}
+      profile: testflight
+
+  distribute_ios:
+    name: Distribute to Initial iOS Testing
+    needs: [build_ios, upload_ios]
+    environment: preview
+    env:
+      BUILD_NUMBER: ${{ needs.build_ios.outputs.app_build_version }}
+      APP_VERSION: ${{ needs.build_ios.outputs.app_version }}
+    steps:
+      - uses: eas/checkout
+      - name: Submit to the private TestFlight group
+        run: node scripts/distribute-testflight.mjs
