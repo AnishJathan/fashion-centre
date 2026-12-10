@@ -36,7 +36,7 @@ export function TryOnStudio({ scope, navigate, signIn }: {
       error: 'We couldn’t check your photo. You can still browse your recent pieces.',
     }[photo]} />
       {photo === 'guest' && <Button label="Sign in to add a photo" onPress={signIn} />}
-      {photo === 'missing' && (editing ? <PhotoEditor upload onSaved={() => { setEditing(false); setRevision(n => n + 1); }} /> :
+      {photo === 'missing' && (editing ? <PhotoEditor onSaved={() => { setEditing(false); setRevision(n => n + 1); }} /> :
         <Button label="Add a photo" onPress={() => setEditing(true)} />)}
       {photo === 'error' && <Button secondary label="Check again" onPress={() => setRevision(n => n + 1)} />}
     </Card>
