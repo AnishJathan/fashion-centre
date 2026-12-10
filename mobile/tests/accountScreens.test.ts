@@ -103,6 +103,7 @@ function componentHarness(
         "SelectedGarment",
         "ActivityIndicator",
         "Image",
+        "Modal",
       ].map((value) => [value, value]),
     ),
     ...dependencies,
@@ -313,7 +314,11 @@ function photoHarness(
     ),
   };
 }
-
+function modalButton(tree: Element, label: string) {
+  const modal = all(tree, "Modal").find((m) => m.props.visible);
+  assert.ok(modal, "confirmation modal is open");
+  return find(modal, "Button", label);
+}
 function acceptScan(h: ReturnType<typeof photoHarness>) {
   find(h.render(), "Button", "Scan full body automatically").props.onPress();
   find(h.render(), "CameraScanner").props.onAccepted(h.photo);
@@ -330,9 +335,7 @@ test("account-photo save retains consent, confirmation and duplicate upload prot
   find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Save photo to account").props.onPress();
   assert.deepEqual(h.uploads, []);
-  assert.equal(h.alerts[0][0], "Upload account photo?");
-  assert.equal(h.alerts[0][2][0].style, "cancel");
-  const confirm = h.alerts[0][2][1].onPress;
+  const confirm = modalButton(h.render(), "Upload photo").props.onPress;
   confirm();
   confirm();
   await flush();
@@ -378,7 +381,7 @@ test("retained native upload confirmation cannot submit after the photo editor u
   await flush();
   find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Save photo to account").props.onPress();
-  const retainedConfirm = h.alerts[0][2][1].onPress;
+  const retainedConfirm = modalButton(h.render(), "Upload photo").props.onPress;
   cleanup?.();
   retainedConfirm();
   await flush();
@@ -395,7 +398,7 @@ test("leaving during final photo validation aborts before any upload", async () 
   await flush();
   find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Save photo to account").props.onPress();
-  h.alerts[0][2][1].onPress();
+  modalButton(h.render(), "Upload photo").props.onPress();
   await flush();
   assert.equal(h.checked.length, 1);
   cleanup?.();
@@ -662,9 +665,8 @@ test("ready saved-photo Try On preserves explicit consent, native confirmation a
   screen = h.render();
   assert.equal(find(screen, "Button", "Generate with saved photo").props.disabled, false);
   find(screen, "Button", "Generate with saved photo").props.onPress();
-  assert.equal(h.alerts[0][0], "Send images for try-on?");
-  assert.match(h.alerts[0][1], /may incur service charges/);
-  assert.equal(h.alerts[0][2][0].style, "cancel");
+  const generateOnce = modalButton(h.render(), "Generate once").props.onPress;
+  assert.match(content(h.render()), /may incur charges/);
   assert.ok(h.requests.every(request => request.method !== "POST"));
   h.pending.add(h.product.id);
   assert.equal(find(h.render(), "Button", "Generate with saved photo").props.disabled, true);
@@ -675,7 +677,7 @@ test("ready saved-photo Try On preserves explicit consent, native confirmation a
   find(screen, "Button", "Reload preview").props.onPress();
   assert.equal(all(h.render(), "PhotoPreview").length, 1);
   cleanup?.();
-  h.alerts[0][2][1].onPress();
+  generateOnce();
   await flush();
   assert.deepEqual(h.requests.map(request => request.method), ["GET", "HEAD"], "retained confirmation must not submit after leaving");
 });
@@ -744,7 +746,7 @@ test("backgrounding a ready try-on hides private UI and rechecking never clears 
   await flush();
   find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Generate with saved photo").props.onPress();
-  const retainedConfirmation = h.alerts[0][2][1].onPress;
+  const retainedConfirmation = modalButton(h.render(), "Generate once").props.onPress;
   h.pending.add(h.product.id);
   h.background();
   let screen = h.render();
