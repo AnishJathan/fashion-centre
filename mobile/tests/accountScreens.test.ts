@@ -314,7 +314,7 @@ test("account-photo save requires consent, then confirmation, and blocks duplica
   find(h.render(), "Button", "Save photo to account").props.onPress();
   assert.equal(modalOpen(h.render()), true);
   assert.deepEqual(h.uploads, []);
-  const confirm = modalButton(h.render(), "Upload photo").props.onPress;
+const confirm = modalButton(h.render(), "Save photo").props.onPress;
   confirm();
   confirm();
   await flush();
@@ -331,7 +331,7 @@ test("retained upload confirmation cannot submit after the photo editor unmounts
   await flush();
   find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Save photo to account").props.onPress();
-  const retainedConfirm = modalButton(h.render(), "Upload photo").props.onPress;
+  const retainedConfirm = modalButton(h.render(), "Save photo").props.onPress;
   cleanup?.();
   retainedConfirm();
   await flush();
