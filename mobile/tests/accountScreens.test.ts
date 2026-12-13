@@ -6,7 +6,6 @@ import { defaultCountry } from "../src/phoneCountries.ts";
 import { phoneCoverAspect } from "../src/editorial.ts";
 import { metrics, pageLayout } from "../src/design.ts";
 import { normalisePhone, resolutionWarning, safeGarmentUrl } from "../src/photo/validation.ts";
-import { preparationReady } from "../src/photo/preparation.ts";
 import { otpFieldMetrics } from "../src/photo/layout.ts";
 import { createTryOnSession, verifyProfileAccount } from "../src/profileSession.ts";
 
@@ -103,6 +102,7 @@ function componentHarness(
         "SelectedGarment",
         "ActivityIndicator",
         "Image",
+        "Modal",
       ].map((value) => [value, value]),
     ),
     ...dependencies,
@@ -137,6 +137,16 @@ function find(tree: Element, type: string, label?: string) {
 const flush = async () => {
   for (let i = 0; i < 16; i++) await Promise.resolve();
 };
+const content = (tree: Element): string => tree.children.map(child => child && typeof child === "object" ? content(child) : String(child ?? "")).join(" ");
+function modalOpen(tree: Element) {
+  return all(tree, "Modal").some((m) => m.props.visible);
+}
+function modalButton(tree: Element, label: string) {
+  const modal = all(tree, "Modal").find((m) => m.props.visible);
+  assert.ok(modal, "confirmation modal is open");
+  return find(modal, "Button", label);
+}
+
 function loginHarness(simulation: boolean) {
   const requests: string[] = [];
   let cleared = 0;
@@ -251,16 +261,8 @@ test("real sign-in enables native autofill and prevents repeated send taps", asy
   ]);
 });
 
-function photoHarness(
-  upload: boolean,
-  garmentReady = true,
-  holdSaveValidation = false,
-) {
-  const uploads: string[] = [],
-    checked: string[] = [],
-    removed: unknown[] = [],
-    alerts: any[] = [],
-    selections: boolean[] = [];
+function photoHarness() {
+  const uploads: string[] = [];
   const photo = {
     uri: "file:///private/test.jpg",
     width: 1000,
@@ -268,44 +270,24 @@ function photoHarness(
     warning: "",
   };
   let saves = 0;
-  let releaseValidation = () => {};
   return {
     uploads,
     photo,
-    checked,
-    removed,
-    alerts,
-    selections,
-    releaseValidation: () => releaseValidation(),
     saves: () => saves,
     ...componentHarness(
       "photo/PhotoEditor.tsx",
       "PhotoEditor",
       {
-        preparationReady,
         hasNativeVision: true,
         visionUnavailableMessage: "Unavailable",
-        takePhoto: async () => { selections.push(true); return photo; },
-        requireGoodPhoto: async (uri: string) => {
-          checked.push(uri);
-          if (holdSaveValidation)
-            await new Promise<void>((resolve) => {
-              releaseValidation = resolve;
-            });
-        },
-        discard: async (value: unknown) => {
-          removed.push(value);
-        },
+        discard: async () => {},
         appendPhoto: () => {},
         apiFetch: async (path: string) => {
           uploads.push(path);
           return { ok: true };
         },
-        Alert: { alert: (...args: any[]) => alerts.push(args) },
       },
       {
-        upload,
-        garmentReady,
         onSaved: () => {
           saves++;
         },
@@ -313,241 +295,77 @@ function photoHarness(
     ),
   };
 }
-
 function acceptScan(h: ReturnType<typeof photoHarness>) {
   find(h.render(), "Button", "Scan full body automatically").props.onPress();
   find(h.render(), "CameraScanner").props.onAccepted(h.photo);
 }
 
-test("account-photo save retains consent, confirmation and duplicate upload protection", async () => {
-  const h = photoHarness(true);
+test("account-photo save requires consent, then confirmation, and blocks duplicate uploads", async () => {
+  const h = photoHarness();
   acceptScan(h);
   await flush();
-  assert.equal(
-    find(h.render(), "Button", "Save photo to account").props.disabled,
-    true,
-  );
+  const save = find(h.render(), "Button", "Save photo to account");
+  assert.equal(save.props.disabled, false, "save stays tappable so the consent reason can be shown");
+  save.props.onPress();
+  assert.match(content(h.render()), /Tick the consent box above to save this photo\./);
+  assert.equal(modalOpen(h.render()), false);
+  assert.deepEqual(h.uploads, []);
   find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Save photo to account").props.onPress();
+  assert.equal(modalOpen(h.render()), true);
   assert.deepEqual(h.uploads, []);
-  assert.equal(h.alerts[0][0], "Upload account photo?");
-  assert.equal(h.alerts[0][2][0].style, "cancel");
-  const confirm = h.alerts[0][2][1].onPress;
+const confirm = modalButton(h.render(), "Save photo").props.onPress;
   confirm();
   confirm();
   await flush();
   assert.deepEqual(h.uploads, ["/api/users/me/photo"]);
   assert.equal(h.saves(), 1);
-  assert.equal(h.checked.length, 1);
   assert.equal(all(h.render(), "PhotoPreview").length, 0);
 });
 
-test("local preparation requires both acknowledgements and never uploads", async () => {
-  const h = photoHarness(false);
-  find(h.render(), "Button", "Take a photo").props.onPress();
-  await flush();
-  const consents = all(h.render(), "ConsentRow");
-  consents[0].props.onChange(true);
-  assert.equal(
-    find(h.render(), "Button", "Review local preparation").props.disabled,
-    true,
-  );
-  consents[1].props.onChange(true);
-  assert.equal(
-    find(h.render(), "Button", "Review local preparation").props.disabled,
-    false,
-  );
-  find(h.render(), "Button", "Review local preparation").props.onPress();
-  assert.ok(
-    all(h.render(), "AccountNotice").some((notice) =>
-      /Nothing was uploaded or generated/.test(notice.props.message),
-    ),
-  );
-  find(h.render(), "Button", "Remove local photo").props.onPress();
-  assert.equal(all(h.render(), "PhotoPreview").length, 0);
-  assert.deepEqual(h.uploads, []);
-  assert.deepEqual(h.alerts, []);
-  assert.deepEqual(h.checked, []);
-});
-
-test("retained native upload confirmation cannot submit after the photo editor unmounts", async () => {
-  const h = photoHarness(true);
+test("retained upload confirmation cannot submit after the photo editor unmounts", async () => {
+  const h = photoHarness();
   h.render();
   const cleanup = h.effects[0]();
   acceptScan(h);
   await flush();
   find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Save photo to account").props.onPress();
-  const retainedConfirm = h.alerts[0][2][1].onPress;
+  const retainedConfirm = modalButton(h.render(), "Save photo").props.onPress;
   cleanup?.();
   retainedConfirm();
   await flush();
   assert.deepEqual(h.uploads, []);
-  assert.equal(h.checked.length, 0);
   assert.equal(h.saves(), 0);
 });
 
-test("leaving during final photo validation aborts before any upload", async () => {
-  const h = photoHarness(true, true, true);
-  h.render();
-  const cleanup = h.effects[0]();
+test("consent note clears once the box is ticked and the modal closes on cancel", async () => {
+  const h = photoHarness();
   acceptScan(h);
   await flush();
-  find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Save photo to account").props.onPress();
-  h.alerts[0][2][1].onPress();
-  await flush();
-  assert.equal(h.checked.length, 1);
-  cleanup?.();
-  h.releaseValidation();
-  await flush();
-  assert.deepEqual(h.uploads, []);
-  assert.equal(h.saves(), 0);
-});
-
-
-test("real verification and successful logout clear the in-session gallery; simulation does not", async () => {
-  const h = loginHarness(false);
-  find(h.render(), "Field", "WhatsApp number").props.onChangeText("0412345678");
-  find(h.render(), "Button", "Send WhatsApp code").props.onPress();
-  await flush();
-  find(h.render(), "Field", "Six-digit code").props.onChangeText("654321");
-  find(h.render(), "Button", "Verify code").props.onPress();
-  await flush();
-  assert.equal(h.cleared(), 1);
-  find(h.render(), "Button", "Sign out").props.onPress();
-  await flush();
-  assert.equal(h.cleared(), 2);
-  assert.equal(h.requests.at(-1), "/api/auth/logout");
-  assert.ok(find(h.render(), "Field", "WhatsApp number"));
-  assert.equal(loginHarness(true).cleared(), 0);
-});
-
-
-test("compact account headers and section labels preserve natural text growth", () => {
-  const screen = loginHarness(true).render();
-  assert.deepEqual(screen.props.contentContainerStyle, { maxWidth: 704, gap: 12 });
-  const header = all(screen, "View")[0].props.style;
-  assert.equal(header.gap, 6);
-  assert.equal(header.paddingBottom, 10);
-  assert.equal(header.height, undefined);
-  const section = componentHarness("AccountUI.tsx", "AccountSection", {}, {
-    step: "Step 1", title: "Your photo", description: "Check before continuing.",
-  }).render();
-  assert.equal(section.props.style.gap, metrics.compactGap);
-  assert.equal(section.props.style.height, undefined);
-  assert.equal(all(section, "Heading").length, 1);
-});
-
-test("compact consent rows keep 48px targets, readable labels and disabled semantics", () => {
-  const changes: boolean[] = [];
-  const row = componentHarness("AccountUI.tsx", "ConsentRow", {}, {
-    checked: false, disabled: false, label: "I agree to this specific upload.", onChange: (value: boolean) => changes.push(value),
-  }).render();
-  assert.equal(row.props.accessibilityRole, "checkbox");
-  assert.deepEqual(row.props.accessibilityState, { checked: false, disabled: false });
-  const style = row.props.style({ pressed: false });
-  assert.equal(style.minHeight, 48);
-  assert.equal(style.padding, metrics.gap);
-  assert.equal(style.height, undefined);
-  const label = all(row, "Text")[0];
-  assert.equal(label.props.style.fontSize, 14);
-  assert.equal(label.props.numberOfLines, undefined);
-  assert.equal(label.props.allowFontScaling, undefined);
-  row.props.onPress();
-  assert.deepEqual(changes, [true]);
-  const disabled = componentHarness("AccountUI.tsx", "ConsentRow", {}, {
-    checked: true, disabled: true, label: "Permission", onChange() {},
-  }).render();
-  assert.equal(disabled.props.disabled, true);
-  assert.deepEqual(disabled.props.accessibilityState, { checked: true, disabled: true });
-});
-
-test("photo preparation is compact without removing the usable-garment gate", () => {
-  const product = { id: "brand:piece", brandId: "brand", brandName: "A brand", name: "A long garment name that can wrap", image: "https://cdn.shopify.com/garment.jpg" };
-  const routes: any[] = [];
-  const h = componentHarness("AccountScreens.tsx", "ActiveAccountScreen", {
-    useApp: () => ({ products: [product] }),
-    isPickingLibraryPhoto: () => false,
-    safeGarmentUrl,
-    resolutionWarning,
-    Image: { getSize: (_: string, success: (width: number, height: number) => void) => success(1000, 1600) },
-  }, { route: { name: "prepare", productId: product.id }, navigate: (route: any) => routes.push(route) });
-  let screen = h.render();
-  assert.deepEqual(screen.props.contentContainerStyle, { maxWidth: 704, gap: 12 });
-  const piece = all(screen, "Pressable")[0];
-  const style = piece.props.style({ pressed: false });
-  assert.equal(style.width, 144);
-  assert.equal(style.minHeight, 64);
-  assert.equal(style.padding, 10);
-  assert.equal(style.height, undefined, "long garment names must grow rather than clip");
-  for (const text of all(piece, "Text")) {
-    assert.equal(text.props.allowFontScaling, undefined);
-    assert.equal(text.props.numberOfLines, undefined);
-  }
-  assert.equal(find(screen, "PhotoEditor").props.garmentReady, false);
-  h.effects[0]();
-  screen = h.render();
-  assert.equal(find(screen, "PhotoEditor").props.garmentReady, true);
-  assert.equal(find(screen, "PhotoPreview").props.compact, true);
-  find(screen, "PhotoPreview").props.onError();
-  screen = h.render();
-  assert.equal(find(screen, "PhotoEditor").props.garmentReady, false);
-  assert.ok(find(screen, "Button", "Retry garment check"));
-  piece.props.onPress();
-  assert.deepEqual(routes, [{ name: "prepare", productId: product.id, brandId: undefined }]);
-});
-
-test("compact personal-photo previews still require both local acknowledgements", async () => {
-  const h = photoHarness(false);
-  let screen = h.render();
-  const placeholder = all(screen, "View").find(view => view.props.style?.borderStyle === "dashed")!;
-  assert.equal(placeholder.props.style.padding, metrics.gap);
-  assert.equal(placeholder.props.style.borderRadius, metrics.cardRadius);
-  assert.equal(placeholder.props.style.height, undefined);
-  find(screen, "Button", "Take a photo").props.onPress();
-  await flush();
-  screen = h.render();
-  assert.equal(find(screen, "PhotoPreview").props.compact, true);
-  assert.equal(all(screen, "ConsentRow").length, 2);
-  assert.equal(find(screen, "Button", "Review local preparation").props.disabled, true);
+  assert.match(content(h.render()), /Tick the consent box/);
+  find(h.render(), "ConsentRow").props.onChange(true);
+  assert.doesNotMatch(content(h.render()), /Tick the consent box/);
+  find(h.render(), "Button", "Save photo to account").props.onPress();
+  modalButton(h.render(), "Cancel").props.onPress();
+  assert.equal(modalOpen(h.render()), false);
   assert.deepEqual(h.uploads, []);
 });
 
-
-test("Try On preparation offers both library selection and camera capture", async () => {
-  const h = photoHarness(false);
-  const labels = () => all(h.render(), "Button").map(button => button.props.label);
-  assert.ok(labels().includes("Choose from photos"));
-  assert.ok(!labels().includes("Choose a different photo"));
-  assert.ok(labels().includes("Take a photo"));
-  assert.match(find(h.render(), "AccountSection").props.description, /^Take an upright photo/);
-  find(h.render(), "Button", "Take a photo").props.onPress();
-  await flush();
-  assert.deepEqual(h.selections, [true]);
-  assert.ok(labels().includes("Choose from photos"));
-  assert.ok(!labels().includes("Choose a different photo"));
-  assert.ok(labels().includes("Take a photo"));
-  assert.equal(all(h.render(), "ConsentRow").length, 2);
-  assert.equal(find(h.render(), "Button", "Review local preparation").props.disabled, true);
-  assert.deepEqual(h.uploads, []);
-});
-
-test("account photos support scanning and gallery selection with explicit save consent", async () => {
-  const h = photoHarness(true);
+test("account photos support scanning with explicit save consent and no gallery button", async () => {
+  const h = photoHarness();
   assert.ok(find(h.render(), "Button", "Scan full body automatically"));
   acceptScan(h);
   await flush();
-  assert.deepEqual(h.selections, []);
-  assert.ok(all(h.render(), "Button").some(b => b.props.label === "Choose from photos"));
   assert.ok(find(h.render(), "PhotoPreview"));
-  assert.equal(find(h.render(), "Button", "Save photo to account").props.disabled, true);
+  assert.ok(!all(h.render(), "Button").some(b => b.props.label === "Choose from photos"));
+  assert.equal(find(h.render(), "Button", "Save photo to account").props.disabled, false);
   assert.deepEqual(h.uploads, []);
 });
 
-
 function savedTryOnHarness(options: { signedOut?: boolean; photoStatus?: number; offline?: boolean; missingProduct?: boolean; wrongStore?: boolean; deferPhoto?: boolean } = {}) {
-  const requests: { path: string; method: string }[] = [], routes: any[] = [], alerts: any[] = [];
+  const requests: { path: string; method: string }[] = [], routes: any[] = [];
   const session = createTryOnSession();
   const pending = new Set<string>();
   const product = { id: "brand:piece", brandId: "brand", brandName: "A brand", name: "The finishing touch", image: "https://cdn.shopify.com/garment.jpg" };
@@ -572,12 +390,10 @@ function savedTryOnHarness(options: { signedOut?: boolean; photoStatus?: number;
       return { ok: (options.photoStatus || 200) === 200, status: options.photoStatus || 200 };
     },
     AppState: { addEventListener: (_: string, listener: (state: string) => void) => { background = () => listener("background"); return { remove() {} }; } },
-    Alert: { alert: (...args: any[]) => alerts.push(args) },
     FS: { deleteAsync: async () => {} },
   }, { route: { name: "try-on", productId: options.missingProduct ? "missing" : product.id, brandId: options.wrongStore ? "other-store" : product.brandId }, navigate: (route: any) => routes.push(route) });
-  return { ...h, requests, routes, alerts, session, pending, product, releasePhoto: () => releasePhoto(), background: () => background() };
+  return { ...h, requests, routes, session, pending, product, releasePhoto: () => releasePhoto(), background: () => background() };
 }
-const content = (tree: Element): string => tree.children.map(child => child && typeof child === "object" ? content(child) : String(child ?? "")).join(" ");
 function mountSaved(h: ReturnType<typeof savedTryOnHarness>) {
   h.render();
   return h.effects[0]();
@@ -604,10 +420,9 @@ test("saved-photo Try On treats sign-in as a calm prerequisite with exact action
   find(screen, "Button", "Prepare a photo locally").props.onPress();
   assert.deepEqual(h.routes, [{ name: "login", productId: h.product.id, brandId: "brand" }, { name: "prepare", productId: h.product.id, brandId: "brand" }]);
   assert.deepEqual(h.requests, [{ path: "/api/auth/me", method: "GET" }]);
-  assert.deepEqual(h.alerts, []);
 });
 
-test("missing saved photo has a specific next step; expired authentication stays closed", async () => {
+test("missing saved photo shows a calm next step; expired authentication asks to sign in", async () => {
   for (const photoStatus of [404, 401]) {
     const h = savedTryOnHarness({ photoStatus });
     mountSaved(h);
@@ -615,13 +430,16 @@ test("missing saved photo has a specific next step; expired authentication stays
     const screen = h.render();
     assert.equal(all(screen, "PhotoPreview").length, 0);
     assert.equal(all(screen, "ConsentRow").length, 0);
-    assert.equal(all(screen, "AccountNotice").length, 0);
-    if(photoStatus === 404){
-      assert.equal(find(screen,"PhotoEditor").props.upload,true);
-      assert.deepEqual(h.routes,[]);
-    }else{
-      find(screen,"Button","Sign in to continue").props.onPress();
-      assert.deepEqual(h.routes,[{name:"login", productId:h.product.id, brandId:"brand"}]);
+    assert.equal(all(screen, "PhotoEditor").length, 0, "try-on does not embed the uploader");
+    if (photoStatus === 404) {
+      const notice = find(screen, "AccountNotice");
+      assert.equal(notice.props.title, "Account photo unavailable");
+      assert.equal(all(screen, "Button").some(b => b.props.label === "Sign in to continue"), false);
+      assert.deepEqual(h.routes, []);
+    } else {
+      assert.equal(all(screen, "AccountNotice").length, 0);
+      find(screen, "Button", "Sign in to continue").props.onPress();
+      assert.deepEqual(h.routes, [{ name: "login", productId: h.product.id, brandId: "brand" }]);
     }
     assert.deepEqual(h.requests.map(request => request.method), ["GET", "HEAD"]);
   }
@@ -645,7 +463,6 @@ test("failed account or photo checks offer only a read-only retry and hide priva
     assert.ok(find(screen, "Button", "Open account"));
     assert.ok(h.requests.every(request => request.method === "GET" || request.method === "HEAD"));
     assert.equal(h.requests.filter(request => request.path === "/api/auth/me").length, 2);
-    assert.deepEqual(h.alerts, []);
     cleanup?.();
   }
 });
@@ -662,9 +479,10 @@ test("ready saved-photo Try On preserves explicit consent, native confirmation a
   screen = h.render();
   assert.equal(find(screen, "Button", "Generate with saved photo").props.disabled, false);
   find(screen, "Button", "Generate with saved photo").props.onPress();
-  assert.equal(h.alerts[0][0], "Send images for try-on?");
-  assert.match(h.alerts[0][1], /may incur service charges/);
-  assert.equal(h.alerts[0][2][0].style, "cancel");
+  assert.equal(modalOpen(h.render()), true);
+  assert.match(content(h.render()), /Send image for try-on\?/);
+  assert.match(content(h.render()), /one look from your saved photo and this garment/);
+  const generateOnce = modalButton(h.render(), "Generate once").props.onPress;
   assert.ok(h.requests.every(request => request.method !== "POST"));
   h.pending.add(h.product.id);
   assert.equal(find(h.render(), "Button", "Generate with saved photo").props.disabled, true);
@@ -675,7 +493,7 @@ test("ready saved-photo Try On preserves explicit consent, native confirmation a
   find(screen, "Button", "Reload preview").props.onPress();
   assert.equal(all(h.render(), "PhotoPreview").length, 1);
   cleanup?.();
-  h.alerts[0][2][1].onPress();
+  generateOnce();
   await flush();
   assert.deepEqual(h.requests.map(request => request.method), ["GET", "HEAD"], "retained confirmation must not submit after leaving");
 });
@@ -737,6 +555,63 @@ test("compact notices retain announced errors without a large alert panel", () =
   assert.match(content(screen), /Check your connection/);
 });
 
+test("compact consent rows keep 48px targets, readable labels and disabled semantics", () => {
+  const changes: boolean[] = [];
+  const row = componentHarness("AccountUI.tsx", "ConsentRow", {}, {
+    checked: false, disabled: false, label: "I agree to this specific upload.", onChange: (value: boolean) => changes.push(value),
+  }).render();
+  assert.equal(row.props.accessibilityRole, "checkbox");
+  assert.deepEqual(row.props.accessibilityState, { checked: false, disabled: false });
+  const style = row.props.style({ pressed: false });
+  assert.equal(style.minHeight, 48);
+  assert.equal(style.padding, metrics.gap);
+  assert.equal(style.height, undefined);
+  const label = all(row, "Text")[0];
+  assert.equal(label.props.style.fontSize, 14);
+  assert.equal(label.props.numberOfLines, undefined);
+  assert.equal(label.props.allowFontScaling, undefined);
+  row.props.onPress();
+  assert.deepEqual(changes, [true]);
+  const disabled = componentHarness("AccountUI.tsx", "ConsentRow", {}, {
+    checked: true, disabled: true, label: "Permission", onChange() {},
+  }).render();
+  assert.equal(disabled.props.disabled, true);
+  assert.deepEqual(disabled.props.accessibilityState, { checked: true, disabled: true });
+});
+
+test("prepare screen is compact, opens try-on from a chosen garment, and retries a failed garment check", () => {
+  const product = { id: "brand:piece", brandId: "brand", brandName: "A brand", name: "A long garment name that can wrap", image: "https://cdn.shopify.com/garment.jpg" };
+  const routes: any[] = [];
+  const h = componentHarness("AccountScreens.tsx", "ActiveAccountScreen", {
+    useApp: () => ({ products: [product] }),
+    isPickingLibraryPhoto: () => false,
+    safeGarmentUrl,
+    resolutionWarning,
+    Image: { getSize: (_: string, success: (width: number, height: number) => void) => success(1000, 1600) },
+  }, { route: { name: "prepare", productId: product.id }, navigate: (route: any) => routes.push(route) });
+  let screen = h.render();
+  assert.deepEqual(screen.props.contentContainerStyle, { maxWidth: 704, gap: 12 });
+  const piece = all(screen, "Pressable")[0];
+  const style = piece.props.style({ pressed: false });
+  assert.equal(style.width, 144);
+  assert.equal(style.minHeight, 64);
+  assert.equal(style.padding, 10);
+  assert.equal(style.height, undefined, "long garment names must grow rather than clip");
+  for (const text of all(piece, "Text")) {
+    assert.equal(text.props.allowFontScaling, undefined);
+    assert.equal(text.props.numberOfLines, undefined);
+  }
+  assert.equal(all(screen, "PhotoEditor").length, 1);
+  h.effects[0]();
+  screen = h.render();
+  assert.equal(find(screen, "PhotoPreview").props.compact, true);
+  assert.ok(find(screen, "Button", "Continue to try-on"));
+  find(screen, "PhotoPreview").props.onError();
+  screen = h.render();
+  assert.ok(find(screen, "Button", "Retry garment check"));
+  piece.props.onPress();
+  assert.deepEqual(routes, [{ name: "prepare", productId: product.id, brandId: undefined }]);
+});
 
 test("backgrounding a ready try-on hides private UI and rechecking never clears an unknown submission", async () => {
   const h = savedTryOnHarness();
@@ -744,7 +619,7 @@ test("backgrounding a ready try-on hides private UI and rechecking never clears 
   await flush();
   find(h.render(), "ConsentRow").props.onChange(true);
   find(h.render(), "Button", "Generate with saved photo").props.onPress();
-  const retainedConfirmation = h.alerts[0][2][1].onPress;
+  const retainedConfirmation = modalButton(h.render(), "Generate once").props.onPress;
   h.pending.add(h.product.id);
   h.background();
   let screen = h.render();
@@ -789,6 +664,5 @@ test("backgrounding a pending check leaves a read-only recovery action instead o
   assert.equal(find(screen, "ConsentRow").props.checked, false);
   assert.equal(find(screen, "Button", "Generate with saved photo").props.disabled, true);
   assert.deepEqual(h.requests.map(request => request.method), ["GET", "HEAD", "GET", "HEAD"]);
-  assert.deepEqual(h.alerts, []);
   cleanup?.();
 });

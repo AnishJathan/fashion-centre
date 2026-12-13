@@ -14,6 +14,7 @@ import { Text } from "./Typography";
 import {
   Alert,
   AppState,
+  Modal,
   Image,
   Pressable,
   ScrollView,
@@ -78,6 +79,7 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
   const [codeFieldWidth, setCodeFieldWidth] = useState(0);
   const codeMetrics = otpFieldMetrics(codeFieldWidth || width - 72, fontScale);
   const [step, setStep] = useState<"phone" | "code" | "account">("phone"),
+
     [country, setCountry] = useState<PhoneCountry>(defaultCountry),
     [phone, setPhone] = useState(""),
     [sentTo, setSentTo] = useState(""),
@@ -489,7 +491,7 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
                 description="This is the photo used for saved-photo try-on."
               />
               {hasPhoto === false ? (
-                <AccountNotice message="Choose a photo or start a scan below, then review it before saving." />
+                <AccountNotice message="Start a scan below, then review it before saving." />
               ) : !photoError ? (
                 <PhotoPreview
                   compact
@@ -517,7 +519,6 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
               )}
             </Card>
             <PhotoEditor
-              upload
               onSaved={() => {
                 setHasPhoto(true);
                 setPhotoError(false);
@@ -556,6 +557,8 @@ function SavedTryOn({ route, navigate }: Props) {
     [previewVersion, setPreviewVersion] = useState(0),
     [previewError, setPreviewError] = useState(false),
     [result, setResult] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const reviewedTicket = useRef<AccountTicket | null>(null);
   const [prerequisite, setPrerequisite] = useState<"sign-in" | "photo" | null>(null);
   const [checkVersion, setCheckVersion] = useState(0);
   const accountTicket = useRef<AccountTicket | null>(null);
@@ -740,14 +743,21 @@ function SavedTryOn({ route, navigate }: Props) {
       });
       if ([401, 409, 429, 503].includes(start.status)) postBegan = false;
       if (start.status === 401) tryOnSession.clear();
-      if (!start.ok)
+      if (!start.ok) {
+        const body = await start.text().catch(() => "");
+        console.warn("Try-on start rejected:", start.status, body.slice(0, 500));
+        const limit = await tryOnLimitMessage(start);
         throw new Error(
-          await tryOnLimitMessage(start) ?? (start.status === 401
-            ? "Session expired. Sign in again."
-            : start.status === 409
-              ? "Save your full-body photo first."
-              : start.status === 503 ? "Try-on generation is unavailable. Your saved photo is ready for a later attempt." : "Try-on submission was not accepted."),
+          limit ??
+            (start.status === 401
+              ? "Session expired. Sign in again."
+              : start.status === 409
+                ? "Save your full-body photo first."
+                : start.status === 503
+                  ? "Try-on generation is unavailable. Your saved photo is ready for a later attempt."
+                  : `Try-on was not accepted (HTTP ${start.status}).`),
         );
+      }
       const job = (await start.json()) as {
         id?: string;
       };
@@ -846,19 +856,23 @@ function SavedTryOn({ route, navigate }: Props) {
               </Text>
             </View>
           </View>
-          {checking ? (
-            <AccountNotice compact busy message="Checking account and photo…" />
-          ) : prerequisite === "photo" ? (
-            <PhotoEditor upload onSaved={() => setCheckVersion(value => value + 1)} />
-          ) : prerequisite ? (
-            <Button label={prerequisite === "sign-in" ? "Sign in to continue" : "Add an account photo"} onPress={() => navigate({ name: "login", productId: product?.id, brandId: route.brandId })} />
-          ) : (
-            <>
-              <AccountNotice compact error={statusError} message={message} />
-              <Button label="Retry account check" onPress={() => setCheckVersion((value) => value + 1)} />
-              <Button label="Open account" secondary onPress={() => navigate({ name: "login" })} />
-            </>
-          )}
+         {checking ? (
+  <AccountNotice compact busy message="Checking account and photo…" />
+) : prerequisite === "photo" ? (
+  <AccountNotice
+    compact
+    title="Account photo unavailable"
+    message="Saving a full-body photo to your account isn't available in this version yet. Try-on needs a saved account photo."
+  />
+) : prerequisite ? (
+  <Button label={prerequisite === "sign-in" ? "Sign in to continue" : "Add an account photo"} onPress={() => navigate({ name: "login", productId: product?.id, brandId: route.brandId })} />
+) : (
+  <>
+    <AccountNotice compact error={statusError} message={message} />
+    <Button label="Retry account check" onPress={() => setCheckVersion((value) => value + 1)} />
+    <Button label="Open account" secondary onPress={() => navigate({ name: "login" })} />
+  </>
+)}
         </Card>
       )}
       {!!product && !ready && !checking && (
@@ -906,14 +920,8 @@ function SavedTryOn({ route, navigate }: Props) {
               label={busy ? "Generating…" : result ? "Generate another look" : "Generate with saved photo"}
               disabled={!product || !ready || !consent || busy || submitted.current || pendingSubmissions.has(product.id)}
               onPress={() => {
-                const reviewedAccount = accountTicket.current;
-                Alert.alert(
-                  "Send images for try-on?",
-                  "Send your saved account photo and this garment to the configured provider. This may incur service charges. Leaving this screen stops polling, not a provider job already started.",
-                  [{ text: "Cancel", style: "cancel" }, { text: "Generate once", onPress: () => {
-                    if (reviewedAccount && reviewedAccount === accountTicket.current && alive.current) void run();
-                  } }],
-                );
+                reviewedTicket.current = accountTicket.current;
+                setConfirming(true);
               }}
             />
             {!busy && pendingSubmissions.has(product.id) && (
@@ -925,6 +933,52 @@ function SavedTryOn({ route, navigate }: Props) {
           </Text>
         </>
       )}
+      <Modal
+  visible={confirming}
+  transparent
+  animationType="fade"
+  onRequestClose={() => setConfirming(false)}
+>
+  <View
+    accessibilityViewIsModal
+    style={{
+      flex: 1,
+      backgroundColor: "#00000088",
+      justifyContent: "center",
+      padding: 20,
+    }}
+  >
+    <View
+      style={{
+        backgroundColor: p.surface,
+        borderColor: p.line,
+        borderWidth: 1,
+        borderRadius: 12,
+        padding: 16,
+        gap: 8,
+      }}
+    >
+      <Text
+        accessibilityRole="header"
+        style={{ color: p.text, fontSize: 16, lineHeight: 22, fontWeight: "700" }}
+      >
+        Send image for try-on?
+      </Text>
+      <Text style={{ color: p.muted, fontSize: 13, lineHeight: 19 }}>
+        This will generate one look from your saved photo and this garment.
+      </Text>
+      <Button
+        label="Generate once"
+        onPress={() => {
+          const reviewed = reviewedTicket.current;
+          setConfirming(false);
+          if (reviewed && reviewed === accountTicket.current && alive.current) void run();
+        }}
+      />
+      <Button secondary label="Cancel" onPress={() => setConfirming(false)} />
+    </View>
+  </View>
+</Modal>
     </Screen>
   );
 }
@@ -1192,10 +1246,10 @@ function ActiveAccountScreen(props: Props) {
           </Card>
           <PhotoEditor
             key={product.id}
-            garmentReady={!!garmentInfo && !garmentError}
           />
         </>
       )}
+      
     </Screen>
   );
 }
