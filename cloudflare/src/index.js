@@ -1,7 +1,8 @@
-import {account} from './account.js';
+﻿import {account} from './account.js';
 import {appleCallback,appleReady,oauth} from './oauth.js';
 import {marketplace} from './marketplace.js';
 import {photos} from './photos.js';
+import {stylePreferences} from './style-preferences.js';
 import {deleteAccount, retryAccountDeletions} from './privacy.js';
 import {expireTryOnRecords} from './try-on-limits.js';
 import {fail,json,now} from './http.js';
@@ -21,7 +22,8 @@ export default {
       if(path.startsWith('/api/auth/'))return await account(req,env,path);
       if(path.startsWith('/api/notifications/'))return await notifications(req,env,path);
       if(path.startsWith('/api/merchant/')||path.startsWith('/api/integrations/'))return await marketplace(req,env,path);
-      if(path==='/api/users/me/photo'||path.startsWith('/api/try-on/'))return await photos(req,env,path);
+      if(path==='/api/users/me/style-preferences')return await stylePreferences(req,env);
+     if(path==='/api/users/me/photo'||path==='/api/users/me/style-analysis-photo'||path.startsWith('/api/try-on/'))return await photos(req,env,path);
       return json({message:'Unknown endpoint.'},404);
     }catch(e){return e instanceof Response?e:json({message:'The service could not complete this request.'},500);}
   },
@@ -30,3 +32,4 @@ export default {
     await Promise.all([retryAccountDeletions(env), expireTryOnRecords(env)]);
   }
 };
+

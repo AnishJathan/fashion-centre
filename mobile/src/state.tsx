@@ -13,6 +13,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { readStorefront } from "./core/catalogue.ts";
 import { NativeStorage } from "./core/storage.ts";
+import { apiFetch } from "./core/api";
 import {
   COMMERCE_KEY,
   commerceReducer,
@@ -46,12 +47,20 @@ import {
   type BrowsingHistory,
 } from "./core/browsingHistory";
 
+import {
+  emptyStylePreferences,
+  parseStylePreferences,  
+  validateStylePreferences,
+  type StylePreferences,
+} from "./styleAnalysis.ts";
+
 interface Snapshot {
   browsing: BrowsingHistory;
   commerce: CommerceState;
   followed: string[];
   registrations: StoreRegistration[];
   themePreference: ThemePreference;
+  stylePreferences: StylePreferences;
 }
 
 export interface AppState extends Snapshot {
@@ -74,6 +83,11 @@ export interface AppState extends Snapshot {
   toggleFollowed(id: string): Promise<void>;
   dispatch(action: CommerceAction): Promise<boolean>;
   setTheme(value: ThemePreference): Promise<void>;
+  stylePreferencesAccountId: string | null;
+  stylePreferencesLoading: boolean;
+  loadStylePreferences(accountId: string): Promise<StylePreferences>;
+  setStylePreferences(accountId: string, value: StylePreferences): Promise<void>;
+  clearStylePreferences(): void;
   exportBackup(): Promise<void>;
 }
 
@@ -86,6 +100,7 @@ const empty = (): Snapshot => ({
   followed: [],
   registrations: [],
   themePreference: "system",
+  stylePreferences: emptyStylePreferences(),
 });
 
 const message = (error: unknown) =>
@@ -108,7 +123,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [catalogueLoading, setCatalogueLoading] = useState(false);
   const [catalogueError, setCatalogueError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [stylePreferencesAccountId, setStylePreferencesAccountId] =
+    useState<string | null>(null);
+
+  const [stylePreferencesLoading, setStylePreferencesLoading] =
+    useState(false);
   const generation = useRef(0);
+  const stylePreferencesRequest = useRef(0);
+  const stylePreferencesAccount = useRef<string | null>(null);
   const catalogueAbort = useRef<AbortController | null>(null);
   const liveProducts = useRef<Product[]>([]);
   const scheme = useColorScheme();
@@ -167,6 +189,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             parseTheme,
             "system" as ThemePreference,
           ),
+          stylePreferences: emptyStylePreferences(),
         };
 
         publish(next);
@@ -461,6 +484,177 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }
 
+ 
+  async function loadStylePreferences(accountId: string): Promise<StylePreferences> {
+    if (!accountId.trim()) {
+      throw new Error("A signed-in account is required.");
+    }
+
+    const requestId = ++stylePreferencesRequest.current;
+    stylePreferencesAccount.current = accountId;
+
+    setStylePreferencesAccountId(accountId);
+    setStylePreferencesLoading(true);
+
+    publish({
+      ...current.current,
+      stylePreferences: emptyStylePreferences(),
+    });
+
+    try {
+      const response = await apiFetch(
+        "/api/users/me/style-preferences",
+        {
+          method: "GET",
+          cache: "no-store",
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error(
+          response.status === 401
+            ? "Please sign in again to load your style preferences."
+            : "Could not load your saved style preferences.",
+        );
+      }
+
+      const data: unknown = await response.json();
+
+      if (
+        requestId !== stylePreferencesRequest.current ||
+        stylePreferencesAccount.current !== accountId
+      ) {
+        throw new Error("The style preferences request is no longer current.");
+      }
+
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new Error("The saved style preferences response is invalid.");
+      }
+
+      const preferences = (data as { preferences?: unknown }).preferences;
+
+      let savedPreferences = emptyStylePreferences();
+
+      if (preferences !== null && preferences !== undefined) {
+        const parsed = parseStylePreferences(
+          JSON.stringify(preferences) ?? "",
+        );
+
+        if (!parsed) {
+          throw new Error("The saved style preferences are invalid.");
+        }
+
+        savedPreferences = parsed;
+      }
+
+      publish({
+        ...current.current,
+        stylePreferences: savedPreferences,
+      });
+
+      setError("");
+      return savedPreferences;
+    } catch (e) {
+      if (
+        requestId === stylePreferencesRequest.current &&
+        stylePreferencesAccount.current === accountId
+      ) {
+        setError(message(e));
+      }
+
+      throw e;
+    } finally {
+      if (
+        requestId === stylePreferencesRequest.current &&
+        stylePreferencesAccount.current === accountId
+      ) {
+        setStylePreferencesLoading(false);
+      }
+    }
+  }
+
+  async function setStylePreferences(
+    accountId: string,
+    value: StylePreferences,
+  ): Promise<void> {
+    if (!validateStylePreferences(value)) {
+      throw new Error("Style preferences are invalid.");
+    }
+
+    if (
+      !accountId ||
+      stylePreferencesAccount.current !== accountId ||
+      stylePreferencesAccountId !== accountId
+    ) {
+      throw new Error(
+        "Your account preferences are not loaded. Please try again.",
+      );
+    }
+
+    const requestId = stylePreferencesRequest.current;
+
+    const response = await apiFetch(
+      "/api/users/me/style-preferences",
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ preferences: value }),
+      },
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        response.status === 401
+          ? "Please sign in again before saving your preferences."
+          : "Your style preferences could not be saved.",
+      );
+    }
+
+    const data: unknown = await response.json();
+
+      if (
+        requestId !== stylePreferencesRequest.current ||
+        stylePreferencesAccount.current !== accountId
+      ) {
+        throw new Error("The style preferences request is no longer current.");
+      }
+
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error("The saved preferences response is invalid.");
+    }
+
+    const saved = parseStylePreferences(
+      JSON.stringify((data as { preferences?: unknown }).preferences) ?? "",
+    );
+
+    if (!saved) {
+      throw new Error("The server returned invalid style preferences.");
+    }
+
+    publish({
+      ...current.current,
+      stylePreferences: saved,
+    });
+
+    setError("");
+  }
+
+  function clearStylePreferences(): void {
+    stylePreferencesRequest.current++;
+    stylePreferencesAccount.current = null;
+
+    setStylePreferencesAccountId(null);
+    setStylePreferencesLoading(false);
+
+    publish({
+      ...current.current,
+      stylePreferences: emptyStylePreferences(),
+    });
+  }
+
+
   async function exportBackup() {
     try {
       if (!(await Sharing.isAvailableAsync())) {
@@ -572,6 +766,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toggleFollowed,
     dispatch,
     setTheme,
+    stylePreferencesAccountId,
+    stylePreferencesLoading,
+    loadStylePreferences,
+    setStylePreferences,
+    clearStylePreferences,
     exportBackup,
   };
 

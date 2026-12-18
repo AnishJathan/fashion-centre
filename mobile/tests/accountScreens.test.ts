@@ -148,6 +148,9 @@ function loginHarness(simulation: boolean) {
       "Login",
       {
         tryOnSession: { clear: () => { cleared++; } },
+        useApp: () => ({
+          clearStylePreferences: () => {},
+        }),
         appleSignInAvailable: async () => false,
         normalisePhone,
         otpFieldMetrics,

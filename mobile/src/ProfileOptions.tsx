@@ -27,6 +27,8 @@ export function ProfileOptions({account, navigate, refresh}: {
     setBusy(true);setError('');
     try {
       if (action==='logout') {
+        tryOnSession.clear();
+        app.clearStylePreferences();
         const response = await apiFetch('/api/auth/logout',{method:'POST'});
         if (!response.ok && response.status!==401) throw new Error('Could not sign out. Try again.');
         tryOnSession.clear();
@@ -87,6 +89,15 @@ export function ProfileOptions({account, navigate, refresh}: {
       <SettingsRow label="Explore stores" detail={!stores.length?'Find stores to follow':undefined} onPress={()=>navigate({name:'brands'})}/>
     </SettingsGroup>
     <SettingsGroup title="Preferences & data">
+      <SettingsRow
+        icon="user"
+        label="Style Preferences"
+        detail="Manage your personal style choices"
+        onPress={() => navigate({ name: "style-analysis" })}
+      />
+
+      <SettingsDivider />
+
       <SettingsRow icon="settings" label="Settings" detail="Appearance, style, fit and local backup" onPress={()=>navigate({name:'settings'})}/>
     </SettingsGroup>
     <SettingsGroup title="Help & privacy">

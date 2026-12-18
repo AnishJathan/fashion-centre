@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Text } from "./src/Typography";
+import { apiFetch } from "./src/core/api";
+import { parseProfileAccount } from "./src/profileSession";
 import {
   ActivityIndicator,
+  Alert,
   Keyboard,
   Platform,
   ScrollView,
@@ -49,6 +52,8 @@ import { LaunchReveal } from "./src/LaunchReveal";
 import { bottomNavFrame, isRootTab, tabDestination, tryOnDestination, type BottomTabName } from "./src/shellPresentation";
 import { NavBar } from "./src/NavBar";
 import { StyleAssistant } from "./src/StyleAssistant.tsx";
+import { StyleAnalysisScreen } from "./src/StyleAnalysisScreen";
+import { hasCompleteStylePreferences, quizSession } from "./src/styleAnalysis";
 import {
   cleanRoute,
   parseLink,
@@ -78,6 +83,7 @@ const labels: Record<RouteName, string> = {
   orders: "Bag & orders",
   order: "Order record",
   profile: "Profile",
+  "style-analysis": "Style Analysis",
   settings: "Settings",
   owner: "For brands",
   login: "Your account",
@@ -106,20 +112,126 @@ function ShellContent({
     ...nativeRoute.params,
     name: nativeRoute.name as RouteName,
   });
-  const go = (next: Route) => {
-    const scoped = scopeRoute(next, route),
-      { name, ...params } = scoped;
-    if (["cart", "orders"].includes(route.name) && ["cart", "orders"].includes(name)) {
-      // These are two views of one Bag destination, not a growing tab stack.
-      if (name !== route.name || scoped.brandId !== route.brandId) navigation.replace(name, params);
-      return;
+
+    async function needsStyleQuiz(): Promise<boolean> {
+    if (quizSession.dismissed) return false;
+    try {
+      const response = await apiFetch("/api/auth/me", { method: "GET", cache: "no-store" });
+      if (!response.ok) return false;
+      const account = parseProfileAccount(await response.json());
+      if (!account) return false;
+      const prefs = await app.loadStylePreferences(account.id);
+      return !hasCompleteStylePreferences(prefs);
+    } catch {
+      return false;
     }
-    if (route.name === "photos" && name === "product") {
-      navigation.popTo("product", params);
-      return;
+  }
+
+  const go = async (next: Route) => {
+      const scoped = scopeRoute(next, route),
+        { name, ...params } = scoped;
+
+            if (
+        ["login", "prepare"].includes(route.name) &&
+        ["home", "brands", "brand"].includes(name) &&
+        (await needsStyleQuiz())
+      ) {
+        navigation.navigate("style-analysis");
+        return;
+      }
+
+      if (name === "style-analysis") {
+        try {
+          const response = await apiFetch("/api/auth/me", {
+            method: "GET",
+            cache: "no-store",
+          });
+
+          if (response.status === 401) {
+            navigation.navigate("login");
+            return;
+          }
+
+          if (!response.ok) {
+            Alert.alert(
+              "Unable to verify account",
+              "Please try again when you have an internet connection.",
+            );
+            return;
+          }
+
+          const account = parseProfileAccount(await response.json());
+
+          if (!account) {
+            Alert.alert(
+              "Account verification failed",
+              "Please sign in again to access Style Analysis.",
+            );
+            navigation.navigate("login");
+            return;
+          }
+          await app.loadStylePreferences(account.id);
+        } catch {
+          Alert.alert(
+            "Connection error",
+            "We couldn't verify your account. Please try again.",
+          );
+          return;
+        }
+      }
+
+      if (["cart", "orders"].includes(route.name) && ["cart", "orders"].includes(name)) {
+        if (name !== route.name || scoped.brandId !== route.brandId)
+          navigation.replace(name, params);
+        return;
+      }
+
+      if (route.name === "photos" && name === "product") {
+        navigation.popTo("product", params);
+        return;
+      }
+
+      navigation.navigate(name, params);
+    };
+    
+      const handleAccountPhotoSaved = async () => {
+    try {
+      const response = await apiFetch("/api/auth/me", {
+        method: "GET",
+        cache: "no-store",
+      });
+
+      if (response.status === 401) {
+        navigation.navigate("login");
+        return;
+      }
+
+      if (!response.ok) {
+        throw new Error("Unable to verify your account.");
+      }
+
+      const account = parseProfileAccount(await response.json());
+
+      if (!account) {
+        navigation.navigate("login");
+        return;
+      }
+
+      const preferences = await app.loadStylePreferences(account.id);
+
+      navigation.navigate(
+        hasCompleteStylePreferences(preferences) || quizSession.dismissed
+          ? "home"
+          : "style-analysis",
+      );
+    } catch {
+      Alert.alert(
+        "Unable to load Style Analysis",
+        "Your photo was saved, but we couldn't load your style preferences. Please try again.",
+      );
     }
-    navigation.navigate(name, params);
   };
+
   const back = () =>
     route.name === "photos" && route.productId
       ? navigation.popTo("product", {
@@ -315,9 +427,16 @@ function ShellContent({
           <Body>Loading your private shopping records from this device.</Body>
         </Screen>
       ) : isAccount ? (
-        <AccountScreen route={route} navigate={go} back={back} />
+        <AccountScreen
+          route={route}
+          navigate={go}
+          back={back}
+          onPhotoSaved={handleAccountPhotoSaved}
+        />
       ) : route.name === "profile" || route.name === "settings" || route.name === "owner" ? (
         <SettingsScreen route={route} navigate={go} back={back} />
+      ) : route.name === "style-analysis" ? (
+        <StyleAnalysisScreen navigate={go} />
       ) : (
         <ShoppingScreen route={route} navigate={go} back={back} />
       )}
@@ -446,19 +565,65 @@ function Navigator() {
   useEffect(() => {
     if (viewedStore && app.ready) void app.visit(viewedStore, viewedProduct?.id);
   }, [viewedStore, viewedProduct?.id, app.ready]);
-  function openLink(route: Route) {
-    if (!navigationRef.isReady()) {
-      pendingLink.current = route;
-      return;
+    async function openLink(route: Route) {
+      if (!navigationRef.isReady()) {
+        pendingLink.current = route;
+        return;
+      }
+
+      const { name, ...params } = route;
+
+      if (name === "style-analysis") {
+        try {
+          const response = await apiFetch("/api/auth/me", {
+            method: "GET",
+            cache: "no-store",
+          });
+
+          if (response.status === 401) {
+            navigationRef.navigate("login");
+            return;
+          }
+
+          if (!response.ok) {
+            Alert.alert(
+              "Unable to verify account",
+              "Please try again when you have an internet connection.",
+            );
+            return;
+          }
+
+          const account = parseProfileAccount(await response.json());
+
+          if (!account) {
+            Alert.alert(
+              "Account verification failed",
+              "Please sign in again to access Style Analysis.",
+            );
+            navigationRef.navigate("login");
+            return;
+          }
+
+          await app.loadStylePreferences(account.id);
+          
+        } catch {
+          Alert.alert(
+            "Connection error",
+            "We couldn't verify your account. Please try again.",
+          );
+          return;
+        }
+      }
+
+      if (name === "photos" && route.productId) {
+        navigationRef.navigate("product", {
+          productId: route.productId,
+          brandId: route.brandId,
+        });
+      }
+
+      navigationRef.navigate(name, params);
     }
-    const { name, ...params } = route;
-    if (name === "photos" && route.productId)
-      navigationRef.navigate("product", {
-        productId: route.productId,
-        brandId: route.brandId,
-      });
-    navigationRef.navigate(name, params);
-  }
   useEffect(() => {
     let active = true;
     void Linking.getInitialURL().then((url) => {

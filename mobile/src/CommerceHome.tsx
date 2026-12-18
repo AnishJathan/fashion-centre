@@ -230,6 +230,13 @@ export function CommerceHome({ navigate, onBrowse, children }: {
         </View>}
         {!searchOpen && <EditorialCover hasStores={hasStores} openCollection={() => hasStores ? onBrowse() : navigate({ name: 'stores' })} />}
         {!searchOpen && <FollowedBrandRail navigate={navigate} />}
+        {!searchOpen && (
+        <Button
+            secondary
+            label="Discover your style"
+            onPress={() => navigate({ name: "style-analysis" })}
+          />
+        )}
         {!!products.length && <SectionTitle title="Your next fit" subtitle="Keep exploring · Scroll for more pieces" onPress={() => onBrowse()} />}
         {app.catalogueLoading && <View style={{ flexDirection: 'row', gap: 8, padding: 10 }}><ActivityIndicator accessibilityLabel="Loading catalogues" color={p.accent} /><Text accessibilityLiveRegion="polite" style={{ color: p.muted, fontSize: 13 }}>Loading your catalogues…</Text></View>}
         {!!app.catalogueError && <View style={{ gap: 4, padding: 10, backgroundColor: p.errorSurface, borderRadius: metrics.cardRadius }}><Text accessibilityRole="alert" style={{ color: p.error, fontSize: 13 }}>{app.catalogueError}</Text><Button label="Retry catalogues" onPress={() => { void app.reload(); }} /></View>}

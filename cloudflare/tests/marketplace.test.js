@@ -21,11 +21,13 @@ after(async()=>{await platform?.dispose();});
 function route(path,init={}) {return worker.fetch(new Request('https://fashion.example'+path,init),env);}
 const shop='fixture.myshopify.com',key='shop-fixture';
 const line=(id,n=1)=>({variantKey:key+':gid://shopify/ProductVariant/'+id,quantity:n});
+
 test('checkout contains exactly the selected merchant’s variants and quantities',()=>{
   assert.equal(checkoutLink(shop,[line(1),line(2,3),line(1)]),'https://fixture.myshopify.com/cart/1:2,2:3');
   assert.throws(()=>checkoutLink(shop,[{variantKey:'shop-other:gid://shopify/ProductVariant/1',quantity:1}]));
   assert.throws(()=>checkoutLink(shop,[line(1,0)]));
 });
+
 test('merchant readiness explains missing setup and product previews require a shop session', async () => {
   const readiness = await (await route('/api/merchant/shopify/readiness')).json();
   assert.equal(readiness.ready, false);
@@ -33,6 +35,7 @@ test('merchant readiness explains missing setup and product previews require a s
   assert.ok(readiness.blockers.length);
   assert.equal((await route('/api/merchant/shopify/products')).status, 401);
 });
+
 test('published directory and checkout depend on merchant publication, unrelated sessions cannot publish',async()=>{
   await env.DB.prepare('INSERT INTO stores VALUES(?,?,1)').bind(shop,'Fixture').run();
   const directory=await (await route('/api/integrations/shopify/status')).json();
@@ -45,6 +48,7 @@ test('published directory and checkout depend on merchant publication, unrelated
   assert.equal((await publish('fc_merchant=merchant')).status,200);
   assert.equal((await checkout()).status,404);
 });
+
 test('a locked Shopify storefront stays unpublished and the merchant session stays valid', async t => {
   const lockedShop = 'locked-shop.myshopify.com';
   const merchantCookie = 'fc_merchant=locked-store-owner';
@@ -68,6 +72,7 @@ test('a locked Shopify storefront stays unpublished and the merchant session sta
   const session = await route('/api/auth/sign-in/shopify/me', {headers: {Cookie: merchantCookie}});
   assert.deepEqual(await session.json(), {shop: lockedShop});
 });
+
 test('anonymous photos and invalid uninstall requests fail before private data changes',async()=>{
   assert.equal((await route('/api/users/me/photo')).status,401);
   const result=await worker.fetch(new Request('https://fashion.example/api/merchant/shopify/webhook',{method:'POST',body:'{}'}),{...env,SHOPIFY_CLIENT_SECRET:'fixture'});
@@ -151,7 +156,6 @@ test('Google native callback exchanges the code, verifies identity and creates a
     .setProtectedHeader({alg:'RS256', kid:jwk.kid}).setIssuer('https://accounts.google.com')
     .setSubject('fixture-subject').setAudience(client).setExpirationTime('5m').sign(privateKey);
   t.mock.method(globalThis, 'fetch', async (address, init) => {
-    // workerd supports manual and follow. Credential exchanges must reject redirects.
     assert.equal(init.redirect, 'manual');
     if (String(address) === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({keys:[jwk]});
     assert.equal(String(address), 'https://oauth2.googleapis.com/token');
@@ -191,6 +195,76 @@ test('account photo upload converts PNG to a private JPEG and isolates shoppers'
   assert.equal(saved.headers.get('Cache-Control'), 'no-store');
   assert.deepEqual([...new Uint8Array(await saved.arrayBuffer()).slice(0,3)], [255,216,255]);
   assert.equal((await route(photo, {headers:{Cookie:'fc_session=' + other}})).status, 404);
+});
+
+test('Style Analysis photos are private and independent of profile photos', async () => {
+  const user = 'style-photo-test-user';
+  const other = 'another-style-photo-user';
+
+  for (const subject of [user, other]) {
+    await env.DB.prepare('INSERT INTO users(id) VALUES(?)').bind(subject).run();
+    await env.DB.prepare('INSERT INTO sessions VALUES(?,?,?,?)')
+      .bind(await digest(subject), 'google', subject, now()+60).run();
+  }
+
+  const headers = {Cookie:'fc_session=' + user};
+  const stylePhoto = '/api/users/me/style-analysis-photo';
+  const profilePhoto = '/api/users/me/photo';
+
+  const png = await readFile(
+    new URL('../../mobile/assets/identity/google-g.png', import.meta.url)
+  );
+
+  const form = new FormData();
+  form.set('file', new Blob([png], {type:'image/png'}), 'style.png');
+
+  assert.equal((await route(stylePhoto, {headers})).status, 404);
+
+  const upload = await route(stylePhoto, {
+    method:'POST',
+    headers,
+    body:form
+  });
+
+  assert.equal(upload.status, 200, await upload.text());
+  assert.equal((await route(stylePhoto, {method:'HEAD',headers})).status, 200);
+
+  const saved = await route(stylePhoto, {headers});
+  assert.equal(saved.status, 200);
+  assert.equal(saved.headers.get('Content-Type'), 'image/jpeg');
+  assert.equal(saved.headers.get('Cache-Control'), 'no-store');
+
+  assert.deepEqual(
+    [...new Uint8Array(await saved.arrayBuffer()).slice(0,3)],
+    [255,216,255]
+  );
+
+  assert.equal(
+    (await route(stylePhoto, {
+      headers:{Cookie:'fc_session=' + other}
+    })).status,
+    404
+  );
+
+  // Removing the Style Analysis photo must not affect the profile photo.
+  const profileForm = new FormData();
+  profileForm.set('file', new Blob([png], {type:'image/png'}), 'profile.png');
+
+  assert.equal((await route(profilePhoto, {
+    method:'POST',
+    headers,
+    body:profileForm
+  })).status, 200);
+
+  const remove = await route(stylePhoto, {
+    method:'DELETE',
+    headers,
+    body:JSON.stringify({accountId:user})
+  });
+
+  assert.equal(remove.status, 204);
+  assert.equal((await route(stylePhoto, {method:'HEAD',headers})).status, 404);
+  assert.equal((await route(profilePhoto, {method:'HEAD',headers})).status, 200);
 });
 
 test('preview directory lists both browsable sample catalogues without a merchant installation', async () => {
@@ -274,6 +348,7 @@ test('deletion ends all shopper sessions, removes try-on data and retries privat
   const subject = 'delete-legacy-shopper';
   const cookie = 'fc_session=delete-shopper';
   const photo = 'photos/' + subject + '.jpg';
+  const stylePhoto = 'style-analysis/' + subject + '.jpg';
   await env.DB.prepare('INSERT INTO users(id,apple_sub_hash,photo_key,email) VALUES(?,?,?,?)')
     .bind(subject, 'legacy-apple-subject', photo, 'deletion-fixture@example.test').run();
   for (const key of ['delete-shopper','delete-other-device']) {
@@ -281,9 +356,13 @@ test('deletion ends all shopper sessions, removes try-on data and retries privat
   }
   await env.DB.prepare('INSERT INTO grants VALUES(?,?,?,?,?,?)').bind('delete-grant','apple',subject,'challenge',now()+60,now()+60).run();
   await env.DB.prepare('INSERT INTO predictions VALUES(?,?,?)').bind('delete-job',subject,'provider-job').run();
+  await env.DB.prepare(
+    'INSERT INTO style_preferences(user_id,preferences_json,updated_at) VALUES(?,?,?)'
+  ).bind(subject, JSON.stringify({version:1}), now()).run();
   await env.DB.prepare('INSERT INTO try_on_attempts(id,account_id,fingerprint,started_at) VALUES(?,?,?,?)')
     .bind('delete-job',subject,'private-fingerprint',now()).run();
   await env.PHOTOS.put(photo, 'test photo');
+  await env.PHOTOS.put(stylePhoto, 'test style photo');
   const binding = {...env, PHOTOS: {delete: async () => { throw new Error('Fixture storage outage'); }}};
   const remove = (id, headers={Cookie:cookie}) => worker.fetch(new Request('https://fashion.example/api/auth/me', {
     method:'DELETE',headers,body:JSON.stringify({accountId:id}),
@@ -299,13 +378,16 @@ test('deletion ends all shopper sessions, removes try-on data and retries privat
   assert.equal((await route('/api/auth/me',{headers:{Cookie:'fc_session=delete-other-device'}})).status,401);
   assert.equal(await env.DB.prepare('SELECT id FROM users WHERE id=?').bind(subject).first(),null);
   assert.equal(await env.DB.prepare('SELECT id FROM predictions WHERE user_id=?').bind(subject).first(),null);
+  assert.equal(await env.DB.prepare('SELECT user_id FROM style_preferences WHERE user_id=?').bind(subject).first(),null);
   assert.equal(await env.DB.prepare('SELECT hash FROM grants WHERE subject=?').bind(subject).first(),null);
   assert.deepEqual(await env.DB.prepare('SELECT account_id,fingerprint FROM try_on_attempts WHERE id=?').bind('delete-job').first(),
     {account_id:null,fingerprint:null});
   assert.ok(await env.PHOTOS.head(photo));
+  assert.ok(await env.PHOTOS.head(stylePhoto));
   await env.DB.prepare('UPDATE account_deletions SET retry_at=0 WHERE account_id=?').bind(subject).run();
   await worker.scheduled({},env);
   assert.equal(await env.PHOTOS.head(photo),null);
+  assert.equal(await env.PHOTOS.head(stylePhoto),null);
   assert.equal(await env.DB.prepare('SELECT account_id FROM account_deletions WHERE account_id=?').bind(subject).first(),null);
 });
 
