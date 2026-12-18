@@ -1,59 +1,42 @@
-import { preparationReady } from "./preparation";
 import React, { useEffect, useRef, useState } from "react";
 import { Text } from "../Typography";
-import { Alert, View } from "react-native";
+import { Modal, View } from "react-native";
 import { apiFetch } from "../core/api";
 import { metrics } from "../design";
 import { Body, Button, Card, Icon, usePalette } from "../ui";
-import {
-  AccountNotice,
-  AccountSection,
-  ConsentRow,
-  PhotoPreview,
-} from "../AccountUI";
-import { appendPhoto, takePhoto, discard, type LocalPhoto } from "./native";
-import {
-  hasNativeVision,
-  requireGoodPhoto,
-  visionUnavailableMessage,
-} from "./vision";
+import { AccountNotice, AccountSection, ConsentRow, PhotoPreview } from "../AccountUI";
+import { appendPhoto, discard, type LocalPhoto } from "./native";
+import { hasNativeVision, visionUnavailableMessage } from "./vision";
 import { CameraScanner } from "./CameraScanner";
 
-export function PhotoEditor({
-  upload = false,
-  onSaved,
-  garmentReady = false,
-}: {
-  upload?: boolean;
-  onSaved?: () => void;
-  garmentReady?: boolean;
-}) {
+export function PhotoEditor({ onSaved }: { onSaved?: () => void }) {
   const p = usePalette(),
     [photo, setPhoto] = useState<LocalPhoto | null>(null),
     [message, setMessage] = useState(""),
     [messageError, setMessageError] = useState(false),
-    [busyLabel, setBusyLabel] = useState("Checking your photo…"),
+    [consentNote, setConsentNote] = useState(""),
     [busy, setBusy] = useState(false),
     [rights, setRights] = useState(false),
-    [understood, setUnderstood] = useState(false),
-    [review, setReview] = useState(false),
-    [scanning, setScanning] = useState(false);
+    [scanning, setScanning] = useState(false),
+    [confirming, setConfirming] = useState(false);
   const alive = useRef(true),
     working = useRef(false),
     current = useRef<LocalPhoto | null>(null),
     epoch = useRef(0),
     controller = useRef<AbortController | null>(null);
+
   function clear() {
     epoch.current++;
     void discard(current.current);
     current.current = null;
     setPhoto(null);
     setRights(false);
-    setUnderstood(false);
-    setReview(false);
+    setConsentNote("");
+    setConfirming(false);
     setMessage("");
     setMessageError(false);
   }
+
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -63,51 +46,16 @@ export function PhotoEditor({
       void discard(current.current);
     };
   }, []);
-  useEffect(() => {
-    if (!garmentReady) setReview(false);
-  }, [garmentReady]);
-  const fromLibrary = useRef(false);
-  async function capture(source: "camera" | "library" = "camera") {
-    if (!alive.current || working.current) return;
-    working.current = true;
-    clear();
-    const token = epoch.current;
-    setBusy(true);
-    setBusyLabel("Opening and checking your photo…");
-    setMessage("");
-    let next: LocalPhoto | null = null;
-    try {
-      next = await takePhoto(source);
-      fromLibrary.current = source === "library";
-      if (!alive.current || token !== epoch.current) return;
-      current.current = next;
-      setPhoto(next);
-      next = null;
-    } catch (e) {
-      if (alive.current && token === epoch.current) {
-        setMessageError(true);
-        setMessage(
-          e instanceof Error ? e.message : "Could not inspect the photo.",
-        );
-      }
-    } finally {
-      await discard(next);
-      working.current = false;
-      if (alive.current && token === epoch.current) setBusy(false);
-    }
-  }
+
   async function save() {
     if (!alive.current || !photo || !rights || working.current) return;
     working.current = true;
     setBusy(true);
-    setBusyLabel("Checking and saving your account photo…");
     setMessage("");
     setMessageError(false);
     const token = epoch.current;
     controller.current = new AbortController();
     try {
-      if (!fromLibrary.current) await requireGoodPhoto(photo.uri);
-      if (!alive.current || token !== epoch.current) return;
       const form = new FormData();
       appendPhoto(form, "file", photo);
       const res = await apiFetch("/api/users/me/photo", {
@@ -123,7 +71,6 @@ export function PhotoEditor({
         );
       if (alive.current && token === epoch.current) {
         clear();
-        setBusy(false);
         setMessage("Photo saved to your account.");
         onSaved?.();
       }
@@ -134,30 +81,22 @@ export function PhotoEditor({
       }
     } finally {
       working.current = false;
-      if (alive.current && token === epoch.current) setBusy(false);
+      // clear() bumps the epoch on success, so only the mounted check is safe here.
+      if (alive.current) setBusy(false);
     }
   }
-  const canReview = upload
-    ? !!photo && rights
-    : preparationReady({
-        photo: !!photo,
-        garment: garmentReady,
-        rights,
-        understood,
-      });
+
   return (
     <Card>
       <AccountSection
-        step={upload ? "Account photo" : "Step 2 · Your photo"}
+        step="Account photo"
         title={photo ? "Review your photo" : "Add a full-body photo"}
-        description={upload
-          ? "Choose a full-body photo or scan in even light, with your head and feet in view."
-          : "Take an upright photo with your head and feet visible, in clear, even light."}
+        description="Scan in even light, with your head and feet in view."
       />
       <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
         JPEG, PNG or WebP · Up to 10 MiB · Up to 40 megapixels
       </Text>
-      {upload && !hasNativeVision && (
+      {!hasNativeVision && (
         <AccountNotice
           title="Photo checks unavailable"
           message={visionUnavailableMessage}
@@ -171,14 +110,11 @@ export function PhotoEditor({
               void discard(next);
               return;
             }
-            fromLibrary.current = false;
             current.current = next;
             setPhoto(next);
             setScanning(false);
             setMessageError(false);
-            setMessage(
-              "Photo passed the on-device checks. Review it before saving.",
-            );
+            setMessage("Photo passed the on-device checks. Review it before saving.");
           }}
         />
       ) : (
@@ -197,62 +133,34 @@ export function PhotoEditor({
               }}
             >
               <Icon name="camera" size={22} color={p.accent} />
-              <Text
-                style={{
-                  color: p.text,
-                  fontSize: 14,
-                  lineHeight: 20,
-                  fontWeight: "600",
-                  textAlign: "center",
-                }}
-              >
+              <Text style={{ color: p.text, fontSize: 14, lineHeight: 20, fontWeight: "600", textAlign: "center" }}>
                 Your photo goes here
               </Text>
-              <Text
-                style={{
-                  color: p.muted,
-                  fontSize: 13,
-                  lineHeight: 19,
-                  textAlign: "center",
-                }}
-              >
-                {upload
-                  ? "Review and confirm before anything is uploaded."
-                  : "Your photo stays on this device."}
+              <Text style={{ color: p.muted, fontSize: 13, lineHeight: 19, textAlign: "center" }}>
+                Review and confirm before anything is uploaded.
               </Text>
             </View>
           )}
-          <Button label="Choose from photos" disabled={busy} onPress={() => void capture("library")} />
-          {upload ? (
-            <Button
-              secondary
-              label="Scan full body automatically"
-              icon="camera"
-              disabled={busy || !hasNativeVision}
-              onPress={() => {
-                clear();
-                setScanning(true);
-              }}
-            />
-          ) : (
-            <Button
-              secondary
-              icon="camera"
-              label="Take a photo"
-              disabled={busy}
-              onPress={() => void capture()}
-            />
-          )}
+          <Button
+            secondary
+            label="Scan full body automatically"
+            icon="camera"
+            disabled={busy || !hasNativeVision}
+            onPress={() => {
+              clear();
+              setScanning(true);
+            }}
+          />
         </>
       )}
-      {busy && <AccountNotice busy message={busyLabel} />}
+      {busy && <AccountNotice busy message="Saving your account photo…" />}
       {!!message && <AccountNotice message={message} error={messageError} />}
       {photo && !scanning && (
         <>
           <PhotoPreview
             compact
             source={{ uri: photo.uri }}
-            label="Selected local full-body photo"
+            label="Scanned full-body photo"
           />
           <Text style={{ color: p.muted, fontSize: 12, textAlign: "center" }}>
             {photo.width} × {photo.height} pixels · Local preview
@@ -263,50 +171,29 @@ export function PhotoEditor({
             disabled={busy}
             onChange={(value) => {
               setRights(value);
-              setReview(false);
+              if (value) setConsentNote("");
             }}
-            label={
-              upload
-                ? "I have permission to use this photo and agree to save it to my account on the configured Fashion Centre server."
-                : "I have permission to use both my personal photo and the garment image."
-            }
+            label="I have permission to use this photo and agree to save it to my account on the configured Fashion Centre server."
           />
-          {!upload && (
-            <ConsentRow
-              checked={understood}
-              disabled={busy}
-              onChange={(value) => {
-                setUnderstood(value);
-                setReview(false);
-              }}
-              label="I understand this is only a local preview. Any future upload or generation requires separate consent."
-            />
-          )}
-          {!upload && !garmentReady && (
-            <AccountNotice message="A usable garment image must load before this preparation can be reviewed." />
+          {!!consentNote && (
+            <Text
+              accessibilityRole="alert"
+              style={{ color: p.error, fontSize: 13, lineHeight: 19 }}
+            >
+              {consentNote}
+            </Text>
           )}
           <Button
-            label={
-              busy
-                ? "Please wait…"
-                : upload
-                  ? "Save photo to account"
-                  : "Review local preparation"
-            }
-            disabled={busy || !canReview}
+            label={busy ? "Please wait…" : "Save photo to account"}
+            disabled={busy}
             busy={busy}
-            onPress={() =>
-              upload
-                ? Alert.alert(
-                    "Upload account photo?",
-                    "Send this photo to the configured Fashion Centre backend and its R2/S3-compatible account storage for future try-on. Review the service privacy and retention terms before proceeding.",
-                    [
-                      { text: "Cancel", style: "cancel" },
-                      { text: "Upload photo", onPress: () => void save() },
-                    ],
-                  )
-                : setReview(true)
-            }
+            onPress={() => {
+              if (!rights) {
+                setConsentNote("Tick the consent box above to save this photo.");
+                return;
+              }
+              setConfirming(true);
+            }}
           />
           <Button
             secondary
@@ -316,26 +203,66 @@ export function PhotoEditor({
           />
         </>
       )}
-      {review && (
-        <AccountNotice
-          title="Preparation reviewed"
-          message="Nothing was uploaded or generated. This preview is local to your device."
-        />
-      )}
       {!scanning && (
         <View style={{ gap: metrics.compactGap, paddingTop: 4 }}>
-          <Body>
-            {upload
-              ? "Gallery photos are checked for file type, size and dimensions. Camera scans also check pose, brightness and sharpness."
-              : "File type, size and dimensions are checked locally. Preparing a photo does not upload it or generate a result."}
-          </Body>
+          <Body>Scans check pose, brightness and sharpness on your device. The photo is uploaded only after you confirm.</Body>
           <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
             Leaving, replacing or removing clears the temporary preview.
-            Originals in your photo library stay unchanged. Upload requires
-            separate confirmation.
+            Originals in your photo library stay unchanged.
           </Text>
         </View>
       )}
+
+      <Modal
+        visible={confirming}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setConfirming(false)}
+      >
+        <View
+          accessibilityViewIsModal
+          style={{
+            flex: 1,
+            backgroundColor: "#00000088",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: p.surface,
+              borderColor: p.line,
+              borderWidth: 1,
+              borderRadius: metrics.cardRadius,
+              padding: metrics.gap,
+              gap: metrics.compactGap,
+            }}
+          >
+            <Text
+              accessibilityRole="header"
+              style={{ color: p.text, fontSize: 16, lineHeight: 22, fontWeight: "700" }}
+            >
+              Save account photo?
+            </Text>
+            <Body>
+              This photo will be sent to Fashion Centre and stored on its servers so it can
+              be used for future try-ons. You can remove it from your account at any time.
+            </Body>
+            <Button
+              label="Save photo"
+              onPress={() => {
+                setConfirming(false);
+                void save();
+              }}
+            />
+            <Button
+              secondary
+              label="Cancel"
+              onPress={() => setConfirming(false)}
+            />
+          </View>
+        </View>
+      </Modal>
     </Card>
   );
 }
