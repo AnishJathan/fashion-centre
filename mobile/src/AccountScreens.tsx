@@ -56,6 +56,7 @@ type Props = {
   route: Route;
   navigate: (route: Route) => void;
   back: () => void;
+  onPhotoSaved?: () => void | Promise<void>;
 };
 import {
   pendingSubmissions,
@@ -73,8 +74,8 @@ const configuredUrl = (path: string) => {
 };
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : "Something went wrong. Please try again.";
-function Login({ simulation, browse, openMerchant, studio = false }: { studio?: boolean; simulation: boolean; browse: () => void; openMerchant: () => void }) {
-  const p = usePalette();
+  function Login({ simulation, browse, openMerchant, onPhotoSaved, studio = false }: { studio?: boolean; simulation: boolean; browse: () => void; openMerchant: () => void; onPhotoSaved?: () => void | Promise<void> }) {  const p = usePalette();
+  const app = useApp();
   const { width, fontScale } = useWindowDimensions();
   const [codeFieldWidth, setCodeFieldWidth] = useState(0);
   const codeMetrics = otpFieldMetrics(codeFieldWidth || width - 72, fontScale);
@@ -111,12 +112,19 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
       void Promise.resolve()
         .then(() => apiFetch("/api/auth/me", { signal: abort.current?.signal }))
         .then(async (r) => {
-          if (active.current && !inflight.current && r.status === 401) tryOnSession.clear();
+          if (active.current && !inflight.current && r.status === 401) {
+            tryOnSession.clear();
+            app.clearStylePreferences();
+          }
           if (r.ok) {
             const account = await r.json();
             if (active.current && !inflight.current) {
               setHasPhoto(account?.hasPhoto);
               setStep("account");
+
+              if (account?.hasPhoto && !studio) {
+                await onPhotoSaved?.();
+              }
             }
           }
         })
@@ -192,14 +200,23 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
                     : "Could not send the code. Check your number and connection.",
           );
         data = await r.json();
-        if (verify) tryOnSession.clear();
+        if (verify) {
+          tryOnSession.clear();
+          app.clearStylePreferences();
+        }
       }
       if (!active.current) return;
       if (verify) {
         setHasPhoto(data.hasPhoto);
         setCode("");
-        setStep("account");
-      } else {
+
+        if (data.hasPhoto) {
+          await onPhotoSaved?.();
+        } else {
+          setStep("account");
+        }
+      }
+      else {
         const t = Date.now();
         setNow(t);
         setExpires(t + (data.expiresInSeconds ?? 120) * 1000);
@@ -230,13 +247,19 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
     try {
       await browserSignIn(provider);
       if (!active.current) return;
+      app.clearStylePreferences();
       tryOnSession.clear();
       const verified = await verifyProfileAccount(() => apiFetch("/api/auth/me"), () => active.current);
       if (!verified) throw Error("Couldn’t confirm your session. Please sign in again.");
       setPhotoError(false);
       setHasPhoto(verified.account.hasPhoto);
       setPhotoVersion(value => value + 1);
-      setStep("account");
+
+      if (verified.account.hasPhoto) {
+        await onPhotoSaved?.();
+      } else {
+        setStep("account");
+      }
     } catch (cause) {
       if (active.current) { setMessage(errorText(cause)); setMessageError(true); }
     } finally {
@@ -253,6 +276,7 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
     try {
       const r = await apiFetch("/api/auth/logout", { method: "POST" });
       if (!r.ok) throw new Error("Could not sign out.");
+      app.clearStylePreferences();
       tryOnSession.clear();
       if (active.current) {
         setStep("phone");
@@ -518,11 +542,13 @@ function Login({ simulation, browse, openMerchant, studio = false }: { studio?: 
                 </>
               )}
             </Card>
+         
             <PhotoEditor
-              onSaved={() => {
+              onSaved={async () => {
                 setHasPhoto(true);
                 setPhotoError(false);
                 setPhotoVersion((v) => v + 1);
+                await onPhotoSaved?.();
               }}
             />
             <Button
@@ -1076,7 +1102,7 @@ function ActiveAccountScreen(props: Props) {
       <TryOnStudio scope={route.brandId} navigate={navigate} signIn={() => setStudioLogin(true)} />;
   }
   if (route.name === "login" || route.name === "login-demo")
-    return <Login key={route.name} simulation={route.name === "login-demo"} studio={!!route.productId} browse={() => navigate(route.productId ? { name: "try-on", productId: route.productId, brandId: route.brandId } : { name: "home" })} openMerchant={() => navigate({ name: "owner" })} />;
+    return <Login key={route.name} simulation={route.name === "login-demo"} studio={!!route.productId} onPhotoSaved={props.onPhotoSaved} browse={() => navigate(route.productId ? { name: "try-on", productId: route.productId, brandId: route.brandId } : { name: "home" })} openMerchant={() => navigate({ name: "owner" })} />;
   if (route.name === "try-on")
     return <SavedTryOn key={route.productId} {...props} />;
   return (

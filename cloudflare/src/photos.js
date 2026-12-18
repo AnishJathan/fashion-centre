@@ -1,5 +1,11 @@
 import {body,fail,identity,json} from './http.js';
-import {accountPhotoKey, confirmAccount, removeOrphanedPhoto, withPhotoWrite} from './privacy.js';
+import {
+  accountPhotoKey,
+  styleAnalysisPhotoKey,
+  confirmAccount,
+  removeOrphanedPhoto,
+  withPhotoWrite
+} from './privacy.js';
 import {reserveTryOn} from './try-on-limits.js';
 const max=10*1024*1024, origin='https://api.pruna.ai';
 async function image(req,env,field){
@@ -23,7 +29,9 @@ async function upload(env,file,name){
   return urls.get;
 }
 export async function photos(req,env,path){
-  const user=await identity(req,env,'google'), key=accountPhotoKey(user);
+    const user=await identity(req,env,'google');
+    const key=accountPhotoKey(user);
+    const styleKey=styleAnalysisPhotoKey(user);
   if(!env.PHOTOS || !env.IMAGES)fail(503,'Photo storage setup required.');
   if(path==='/api/users/me/photo'){
     if(req.method==='POST'){
@@ -53,6 +61,72 @@ export async function photos(req,env,path){
     }
     if(req.method==='GET'){const obj=await env.PHOTOS.get(key);if(!obj)fail(404,'Add a photo first.');return new Response(obj.body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'no-store'}});}
   }
+  if(path==='/api/users/me/style-analysis-photo'){
+    if(req.method==='POST'){
+      const file = await image(req,env,'file');
+
+      return withPhotoWrite(env, user, async () => {
+        await env.PHOTOS.put(
+          styleKey,
+          await file.arrayBuffer(),
+          {httpMetadata:{contentType:'image/jpeg'}}
+        );
+
+        const exists = await env.DB.prepare(
+          'SELECT 1 FROM users WHERE id=?'
+        ).bind(user).first();
+
+        if (!exists) {
+          await removeOrphanedPhoto(env, user);
+          fail(401, 'Please sign in.');
+        }
+
+        return json({ok:true});
+      });
+    }
+
+    if(req.method==='DELETE'){
+      await confirmAccount(req, user);
+
+      return withPhotoWrite(env, user, async () => {
+        await env.PHOTOS.delete(styleKey);
+
+        return new Response(null, {
+          status:204,
+          headers:{'Cache-Control':'no-store'}
+        });
+      });
+    }
+
+    if(req.method==='HEAD'){
+      const stored = await env.PHOTOS.head(styleKey);
+
+      return new Response(null, {
+        status:stored ? 200 : 404,
+        headers:{
+          'Cache-Control':'no-store',
+          ...(stored ? {'Content-Type':'image/jpeg'} : {})
+        }
+      });
+    }
+
+    if(req.method==='GET'){
+      const obj = await env.PHOTOS.get(styleKey);
+
+      if(!obj) fail(404,'Add a Style Analysis photo first.');
+
+      return new Response(obj.body, {
+        headers:{
+          'Content-Type':'image/jpeg',
+          'Cache-Control':'no-store',
+          'X-Content-Type-Options':'nosniff'
+        }
+      });
+    }
+
+    fail(405,'Method not allowed.');
+  }
+
   if(!env.PRUNA_API_KEY)fail(503,'Try-on provider setup required.');
   if(path==='/api/try-on/me'&&req.method==='POST'){
     const person=await env.PHOTOS.get(key);if(!person)fail(409,'Add a photo first.');

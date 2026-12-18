@@ -93,6 +93,8 @@ test("backup whitelists shopping records and recovery, excluding auth and photos
     "photo",
     "fc.theme.v1",
     "fc.commerce.v1",
+    "fc.style-preferences.v1",
+    "fc.style-preferences.v1.recovery.123",
   ])
     adapter.data.set(key, "value");
   const backup = await store.backup();
@@ -101,6 +103,8 @@ test("backup whitelists shopping records and recovery, excluding auth and photos
     "fc.commerce.v1",
     "fc.saved",
     "fc.saved.recovery.123",
+    "fc.style-preferences.v1",
+    "fc.style-preferences.v1.recovery.123",
   ]);
 });
 test("parsers isolate invalid and duplicate choices", () => {

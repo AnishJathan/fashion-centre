@@ -98,11 +98,12 @@ export class NativeStorage {
       "fc.stores.v1",
       "fc.saved", // Keep legacy wishlists in backups even though the UI no longer edits them.
       "fc.followed",
+      "fc.style-preferences.v1",
     ]);
     const keys = (await this.adapter.getAllKeys()).filter(
       (k) =>
         allowed.has(k) ||
-        /^fc\.(commerce\.v2|stores\.v1|saved|followed)\.recovery\.\d+$/.test(k),
+        /^fc\.(commerce\.v2|stores\.v1|saved|followed|style-preferences\.v1)\.recovery\.\d+$/.test(k),
     );
     const records: Record<string, string | null> = {};
     for (const key of keys) records[key] = await this.adapter.getItem(key);

@@ -1,10 +1,11 @@
-import {revokeAppleToken} from './apple.js';
+﻿import {revokeAppleToken} from './apple.js';
 import {cookie, fail, identity, input, json, now} from './http.js';
 
 const photoWriteLease = 300;
 const appleRetryPeriod = 7 * 24 * 3600;
 
 export const accountPhotoKey = accountId => 'photos/' + accountId + '.jpg';
+export const styleAnalysisPhotoKey = accountId => 'style-analysis/' + accountId + '.jpg';
 
 export async function confirmAccount(req, accountId) {
   if ((await input(req))?.accountId !== accountId) fail(409, 'Your account changed. Sign in again.');
@@ -31,7 +32,10 @@ export async function withPhotoWrite(env, accountId, write) {
 
 export async function removeOrphanedPhoto(env, accountId) {
   try {
-    await env.PHOTOS.delete(accountPhotoKey(accountId));
+    await Promise.all([
+      env.PHOTOS.delete(accountPhotoKey(accountId)),
+      env.PHOTOS.delete(styleAnalysisPhotoKey(accountId)),
+    ]);
   } catch {
     const time = now();
     await env.DB.prepare(`
@@ -54,6 +58,7 @@ export async function deleteAccount(req, env, ctx) {
     env.DB.prepare("DELETE FROM sessions WHERE kind='google' AND subject=?").bind(accountId),
     env.DB.prepare("DELETE FROM grants WHERE subject=? AND provider IN ('apple','google')").bind(accountId),
     env.DB.prepare('DELETE FROM predictions WHERE user_id=?').bind(accountId),
+     env.DB.prepare('DELETE FROM style_preferences WHERE user_id=?').bind(accountId),
     // Retain anonymous usage counts so removing an account can't reset the shared generation limit.
     env.DB.prepare('UPDATE try_on_attempts SET account_id=NULL, fingerprint=NULL WHERE account_id=?').bind(accountId),
     env.DB.prepare('DELETE FROM users WHERE id=?').bind(accountId),
@@ -80,7 +85,10 @@ async function finishAccountDeletion(env, accountId) {
     const writing = await env.DB.prepare('SELECT 1 FROM photo_writes WHERE account_id=? AND expires>?').bind(accountId, time).first();
     if (!writing) {
       try {
-        await env.PHOTOS.delete(accountPhotoKey(accountId));
+        await Promise.all([
+          env.PHOTOS.delete(accountPhotoKey(accountId)),
+          env.PHOTOS.delete(styleAnalysisPhotoKey(accountId)),
+        ]);
         await env.DB.prepare('UPDATE account_deletions SET photo_removed=1 WHERE account_id=?').bind(accountId).run();
       } catch {
         console.warn('Saved photo cleanup will retry.');
@@ -107,3 +115,4 @@ export async function retryAccountDeletions(env) {
   const {results} = await env.DB.prepare('SELECT account_id FROM account_deletions WHERE retry_at<=? ORDER BY retry_at LIMIT 5').bind(time).all();
   await Promise.allSettled(results.map(({account_id}) => finishAccountDeletion(env, account_id)));
 }
+

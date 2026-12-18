@@ -6,7 +6,7 @@ export type SessionLook = {
   productId: string;
   productName: string;
   brandName: string;
-  completedAt: number;
+  completedAt: number;      
 };
 export type AccountTicket = Readonly<{ accountId: string; revision: number }>;
 type AccountResponse = { ok: boolean; status: number; json: () => Promise<unknown> };

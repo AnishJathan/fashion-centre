@@ -3,13 +3,17 @@ import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { createTryOnSession, profileGridColumns, sessionResultPath, verifyProfileAccount } from "../src/profileSession.ts";
+import { matchProducts } from "../src/styleMatching.ts";
+import { emptyStylePreferences } from "../src/styleAnalysis.ts";
 
 type Element = { type: any; props: Record<string, any>; children: any[] };
 const source = ts.createSourceFile("PersonalProfile.tsx", fs.readFileSync(new URL("../src/PersonalProfile.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const record = { jobId: "completed-job", productId: "brand:piece", productName: "A piece", brandName: "A brand", completedAt: 1000 };
 function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean; error?: boolean; deferred?: boolean; looks?: boolean; focused?: boolean; width?: number; fontScale?: number } = {}) {
   const declaration = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
-  assert.ok(declaration);
+  if (!declaration) {
+    throw new Error(`Component declaration not found: ${name}`);
+  }
   const code = ts.transpileModule(declaration.getText(source).replace(/^export /, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
   const values: any[] = [];
   const effects: (() => any)[] = [];
@@ -28,9 +32,19 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
       return [values[i], (next: any) => { values[i] = typeof next === "function" ? next(values[i]) : next; }];
     },
     useEffect: (effect: () => any) => effects.push(effect),
+    useMemo: (factory: () => any) => factory(),
+    matchProducts,
     useIsFocused: () => options.focused !== false,
     usePalette: () => ({}),
     useWindowDimensions: () => ({ width: options.width ?? 390, fontScale: options.fontScale ?? 1 }),
+    useApp: () => ({
+      products: [],
+      stylePreferences: emptyStylePreferences(),
+      stylePreferencesAccountId: "account-a",
+      stylePreferencesLoading: false,
+      loadStylePreferences: async () => {},
+      clearStylePreferences: () => {},
+    }),
     AppState: { currentState: "active", addEventListener: (_: string, listener: (state: string) => void) => { appListener = listener; return { remove: () => {} }; } },
     tryOnSession: session,
     verifyProfileAccount: (read: any, active: any) => verifyProfileAccount(read, active, session),
