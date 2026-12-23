@@ -19,8 +19,26 @@ async function image(req,env,field){
   return output.response().blob();
 }
 async function pruna(env,path,options={}){
-  const r=await fetch(origin+path,{...options,redirect:'manual',signal:AbortSignal.timeout(20000),headers:{apikey:env.PRUNA_API_KEY,...options.headers}});
-  if(!r.ok)fail(502,'Try-on provider unavailable.');return r;
+  const request = () => fetch(origin + path, {
+    ...options,
+    redirect: 'manual',
+    signal: AbortSignal.timeout(20000),
+    headers: {apikey: env.PRUNA_API_KEY.trim(), ...options.headers},
+  });
+  let r = await request();
+  // A transient read failure must never replay an upload or paid prediction.
+  if (!options.method && [401, 502, 503, 504].includes(r.status)) {
+    await r.body?.cancel();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    r = await request();
+  }
+  if (!r.ok) {
+    // Never log provider URLs, image data, response bodies or credentials.
+    const stage = path === '/v1/files' ? 'upload' : path === '/v1/predictions' ? 'submit' : 'read';
+    console.warn('Pruna request failed', stage, r.status);
+    fail(502, 'Try-on provider unavailable.');
+  }
+  return r;
 }
 async function upload(env,file,name){
   const data=new FormData();data.set('content',file,name);
@@ -153,7 +171,14 @@ export async function photos(req,env,path){
     } catch (error) {
       // A timeout after contacting the prediction endpoint may still have generated a charge.
       if (!generationRequested) {
-        await env.DB.prepare('UPDATE try_on_attempts SET fingerprint=NULL WHERE id=?').bind(reservation.id).run();
+        await env.DB.prepare(
+          'UPDATE try_on_attempts SET fingerprint=NULL, counts_toward_limit=0 WHERE id=?'
+        ).bind(reservation.id).run();
+        if (error instanceof Response && error.status === 401) throw error;
+        return json({
+          code: 'try_on_upload_failed',
+          message: 'Image upload failed before generation. Please try again.',
+        }, 503);
       }
       throw error;
     }

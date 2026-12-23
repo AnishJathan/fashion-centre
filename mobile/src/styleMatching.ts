@@ -10,23 +10,66 @@ export interface ProductMatch {
 
 const styleKeywords: Record<string, string[]> = {
   Casual: ["casual", "relaxed", "everyday", "basic"],
-  Minimal: ["minimal", "simple", "clean", "classic"],
+  "Minimal / Simple": ["minimal", "simple", "clean", "classic"],
   Formal: ["formal", "office", "business", "tailored"],
   "Traditional / Ethnic": ["traditional", "ethnic", "kurta", "saree"],
   Streetwear: ["streetwear", "oversized", "urban", "graphic"],
-  Trendy: ["trendy", "fashion", "statement", "modern"],
-  Elegant: ["elegant", "sophisticated", "refined", "dress"],
+  "Trendy / Modern": ["trendy", "fashion", "statement", "modern"],
+  Sporty: ["sport", "athletic", "activewear", "running"],
+  Bohemian: ["bohemian", "boho", "crochet"],
+  "Elegant / Classy": ["elegant", "sophisticated", "refined", "dress"],
 };
 
 const occasionKeywords: Record<string, string[]> = {
   Everyday: ["everyday", "daily", "casual", "basic"],
-  Work: ["work", "office", "formal", "business"],
-  Party: ["party", "evening", "occasion", "dress"],
-  Festive: ["festive", "traditional", "ethnic", "celebration"],
-  "Casual outing": ["casual", "outing", "relaxed"],
-  Vacation: ["vacation", "holiday", "resort", "travel"],
-  Activewear: ["activewear", "sports", "workout", "athletic"],
-  Other: [],
+  "Office / Work": ["work", "office", "formal", "business"],
+  "Parties / Events": ["party", "evening", "occasion", "dress"],
+  "Festive occasions": ["festive", "traditional", "ethnic", "celebration"],
+  "Casual outings": ["casual", "outing", "relaxed"],
+  "Vacations / Travel": ["vacation", "holiday", "resort", "travel"],
+  "Sports / Activewear": ["activewear", "sports", "workout", "athletic"],
+  College: ["campus", "college", "casual", "sneaker", "backpack"],
+  "Special occasions": ["occasion", "formal", "evening", "wedding", "gown"],
+};
+
+// Shopify product types often contain a collection name or "Other".
+// Use titles for garment classification so styling suggestions in descriptions
+// (e.g. "pair this shirt with jeans") cannot classify the item as jeans.
+const categoryPatterns: Record<string, RegExp> = {
+  "Tops / Shirts": /\b(tops?(?! (sneakers?|shoes?))|shirts?|blouses?|sweaters?|crewnecks?|hoodies?|half zip|tank|knitwear)\b/i,
+  "T-shirts": /\b(t[ -]?shirts?|tees?)\b/i,
+  Dresses: /\b(dresses|dress|gowns?|sundresses?)\b(?! (shirts?|pants?|shoes?))/i,
+  "Trousers / Jeans": /\b(trousers?|jeans|pants|sweatpants|leggings|joggers|shorts)\b/i,
+  Skirts: /\b(skirts?|skorts?)\b/i,
+  "Co-ord sets": /\b(co[ -]?ords?|sets?|two[ -]piece)\b/i,
+  "Jackets / Blazers": /\b(jackets?|blazers?|coats?|puffers?|outerwear)\b/i,
+  Shoes: /\b(shoes?|footwear|sneakers?|trainers?|boots?|sandals?|slides|heels|loafers?|flats)\b/i,
+  "Bags / Accessories": /\b(bags?|handbags?|backpacks?|frontpacks?|totes?|accessories|belts?|scarves|hats?|caps?|jewellery|jewelry)\b/i,
+};
+
+function matchesCategory(product: Product, selected: string) {
+  const pattern = Object.hasOwn(categoryPatterns, selected) && categoryPatterns[selected];
+  if (pattern) return pattern.test(product.name) || pattern.test(product.category);
+  if (selected === "Other") {
+    return !Object.values(categoryPatterns).some(rule => rule.test(product.name) || rule.test(product.category));
+  }
+  return selected.toLowerCase() === product.category.toLowerCase();
+}
+
+const fitKeywords: Record<string, string[]> = {
+  "Slim / Fitted": ["slim", "fitted", "bodycon"],
+  "Regular fit": ["regular fit", "classic fit", "standard fit"],
+  "Relaxed fit": ["relaxed", "easy fit"],
+  Oversized: ["oversized", "oversize"],
+  "Loose / Flowy": ["loose", "flowy", "wide-leg", "wide leg"],
+};
+
+// Earlier clients saved the shorter labels.
+const legacyLabels: Record<string, string> = {
+  Work: "Office / Work", Party: "Parties / Events", Festive: "Festive occasions",
+  "Casual outing": "Casual outings", Vacation: "Vacations / Travel",
+  Activewear: "Sports / Activewear", Minimal: "Minimal / Simple",
+  Trendy: "Trendy / Modern", Elegant: "Elegant / Classy",
 };
 
 function searchableText(product: Product): string {
@@ -65,7 +108,7 @@ function matchesColour(
       }
 
       return preferredColours.some(
-        (colour) => colour.toLowerCase() === value.toLowerCase(),
+        (colour) => colour.split(" / ").some(name => name.toLowerCase() === value.toLowerCase()),
       );
     }),
   );
@@ -109,17 +152,14 @@ export function matchProducts(
     const reasons: string[] = [];
     const text = searchableText(product);
 
-    // Exact catalogue category match.
-    if (
-      preferences.categories.includes(product.category)
-    ) {
+    if (preferences.categories.some(category => matchesCategory(product, category))) {
       score += 30;
       reasons.push("Matches your selected category");
     }
 
     // Preferred style signals.
     for (const style of preferences.styles) {
-      const keywords = styleKeywords[style] ?? [];
+      const keywords = styleKeywords[legacyLabels[style] ?? style] ?? [];
 
       if (hasKeyword(text, keywords)) {
         score += 10;
@@ -129,12 +169,17 @@ export function matchProducts(
 
     // Shopping occasion signals.
     for (const occasion of preferences.occasions) {
-      const keywords = occasionKeywords[occasion] ?? [];
+      const keywords = occasionKeywords[legacyLabels[occasion] ?? occasion] ?? [];
 
       if (keywords.length > 0 && hasKeyword(text, keywords)) {
         score += 5;
         reasons.push(`Relevant to ${occasion}`);
       }
+    }
+
+    if (preferences.fitPreferences?.some(fit => hasKeyword(text, fitKeywords[fit] ?? []))) {
+      score += 10;
+      reasons.push("Matches your preferred fit");
     }
 
     // Verified colour option match only.

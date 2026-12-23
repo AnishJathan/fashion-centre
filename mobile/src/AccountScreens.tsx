@@ -767,11 +767,9 @@ function SavedTryOn({ route, navigate }: Props) {
         body: form,
         signal: abort.current?.signal,
       });
-      if ([401, 409, 429, 503].includes(start.status)) postBegan = false;
+      if ((start.status >= 400 && start.status < 500 && start.status !== 408) || start.status === 503) postBegan = false;
       if (start.status === 401) tryOnSession.clear();
       if (!start.ok) {
-        const body = await start.text().catch(() => "");
-        console.warn("Try-on start rejected:", start.status, body.slice(0, 500));
         const limit = await tryOnLimitMessage(start);
         throw new Error(
           limit ??
