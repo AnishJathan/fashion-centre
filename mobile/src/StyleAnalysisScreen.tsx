@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { Text } from "./Typography";
 import { useApp } from "./state";
+import { HomeProductCard } from "./CommerceHome.tsx";
+import type { Product } from "./core/domain";
 import {
   genders,
   ageGroups,
@@ -26,6 +28,7 @@ import {
   Button,
   Card,
   usePalette,
+  Icon,
 } from "./ui";
 
 type Props = {
@@ -196,6 +199,28 @@ function answerOf(d: StylePreferences, key: QuestionKey): string[] {
 function withAnswer(d: StylePreferences, q: Question, values: string[]): StylePreferences {
   return { ...d, [q.key]: q.multiple ? values : (values[0] ?? "") } as StylePreferences;
 }
+function RecommendationGrid({ products, navigate }: { products: Product[]; navigate: (route: Route) => void }) {
+  const [width, setWidth] = useState(0);
+  const gap = 10;
+  const columns = width >= 600 ? 3 : 2;
+  const cardWidth = Math.floor((width - gap * (columns - 1)) / columns);
+
+  return (
+    <View
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      style={{ flexDirection: "row", flexWrap: "wrap", columnGap: gap, rowGap: 16 }}
+    >
+      {width > 0 && products.map((product) => (
+        <HomeProductCard
+          key={`${product.brandId}:${product.id}`}
+          product={product}
+          cardWidth={cardWidth}
+          navigate={navigate}
+        />
+      ))}
+    </View>
+  );
+}
 
 export function StyleAnalysisScreen({ navigate }: Props) {
   const app = useApp();
@@ -272,54 +297,104 @@ export function StyleAnalysisScreen({ navigate }: Props) {
   }
 
   if (editing) {
+
     const isLast = step === questions.length - 1;
-    return (
-      <Screen contentContainerStyle={{ gap: 14, paddingBottom: 32 }}>
-        <Text style={{ color: palette.accent, fontSize: 13, fontWeight: "700" }}>
-          QUESTION {step + 1} OF {questions.length}
-        </Text>
-        <View style={{ height: 6, backgroundColor: palette.line, borderRadius: 10, overflow: "hidden" }}>
-          <View style={{ height: 6, width: `${((step + 1) / questions.length) * 100}%`, backgroundColor: palette.accent }} />
-        </View>
+    const answered = answerOf(draft, q.key).length > 0;
+     const nextLabel = isLast ? "See results" : answered ? "Next" : "Skip";
+     const blocked = saving || !app.ready;
+return (
+  <Screen contentContainerStyle={{ gap: 14, paddingBottom: 32 }}>
+    <View style={{marginTop: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+      <Text style={{ color: palette.accent, fontSize: 13, fontWeight: "700" }}>
+        QUESTION {step + 1} OF {questions.length}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Skip question"
+        disabled={blocked}
+        hitSlop={8}
+        onPress={() => {
+          const next = withAnswer(draft, q, answerOf(app.stylePreferences, q.key));
+          setDraft(next);
+          advance(next);
+        }}
+        style={{ minHeight: 32, justifyContent: "center" }}
+      >
+        <Text style={{ color: palette.muted, fontSize: 13, fontWeight: "600" }}>Skip</Text>
+      </Pressable>
+    </View>
 
-        <SelectionGroup
-          key={q.key}
-          label={q.title}
-          description={q.description}
-          options={q.options}
-          selected={answerOf(draft, q.key)}
-          multiple={q.multiple}
-          maxSelections={q.max}
-          exclusiveOption={q.exclusive}
-          onChange={choose}
-        />
+    <View style={{ height: 4, backgroundColor: palette.line, borderRadius: 2, overflow: "hidden" }}>
+      <View style={{ height: 4, width: `${((step + 1) / questions.length) * 100}%`, backgroundColor: palette.accent }} />
+    </View>
 
-        {!!message && (
-          <Text accessibilityLiveRegion="polite" style={{ color: palette.error, fontSize: 13, lineHeight: 19 }}>
-            {message}
-          </Text>
-        )}
+    <SelectionGroup
+      key={q.key}
+      label={q.title}
+      description={q.description}
+      options={q.options}
+      selected={answerOf(draft, q.key)}
+      multiple={q.multiple}
+      maxSelections={q.max}
+      exclusiveOption={q.exclusive}
+      onChange={choose}
+    />
 
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          {step > 0 && (
-            <Button secondary label="Back" onPress={() => { setMessage(""); setStep(step - 1); }} />
-          )}
-            <Button
-            label={isLast ? "See my recommendations" : "Next"}
-            onPress={() => advance(draft)}
-            disabled={saving || !app.ready}
-            busy={saving}
-          />
-          <Button secondary label="Skip question" onPress={() => advance(draft)} />
-        </View>
+    {!!message && (
+      <Text accessibilityLiveRegion="polite" style={{ color: palette.error, fontSize: 13 }}>{message}</Text>
+    )}
 
-        {saved ? (
-          <Button secondary label="Cancel" onPress={() => { setDraft(app.stylePreferences); setMessage(""); setEditing(false); }} />
-        ) : (
-          <Button secondary label="Skip for now, browse products" onPress={leaveQuiz} disabled={saving} />
-        )}
-      </Screen>
-    );
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+      {step > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Previous question"
+          disabled={saving}
+          onPress={() => { setMessage(""); setStep(step - 1); }}
+          style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: palette.line, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon name="arrow-left" size={20} color={palette.text} />
+        </Pressable>
+      ) : <View style={{ width: 48 }} />}
+      <Pressable
+        accessibilityRole="button"
+        disabled={saving}
+        hitSlop={6}
+        onPress={saved
+          ? () => { setDraft(app.stylePreferences); setMessage(""); setEditing(false); }
+          : leaveQuiz}
+        style={({ pressed }) => ({
+          height: 38,
+          paddingHorizontal: 18,
+          borderRadius: 19,
+          borderWidth: 1,
+          borderColor: palette.line,
+          backgroundColor: palette.surface,
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: pressed || saving ? 0.6 : 1,
+        })}
+      >
+      <Text style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}>
+        {saved ? "Cancel" : "Browse instead"}
+      </Text>
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={isLast ? "See results" : "Next question"}
+        accessibilityState={{ disabled: blocked, busy: saving }}
+        disabled={blocked}
+        onPress={() => advance(draft)}
+        style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: palette.accent, alignItems: "center", justifyContent: "center", opacity: blocked ? 0.6 : 1 }}
+      >
+        {saving
+          ? <ActivityIndicator color={palette.onAccent} />
+          : <Icon name={isLast ? "check" : "arrow-right"} size={20} color={palette.onAccent} />}
+      </Pressable>
+    </View>
+  </Screen>
+);
   }
 
   return (
@@ -339,11 +414,10 @@ export function StyleAnalysisScreen({ navigate }: Props) {
         </Card>
       ) : (
         <>
-          <ProductGrid
-            products={recommendations.map((m) => m.product)}
-            onView={(product) => navigate({ name: "product", productId: product.id, brandId: product.brandId })}
-            onTryOn={(product) => navigate({ name: "try-on", productId: product.id, brandId: product.brandId })}
-          />
+<RecommendationGrid
+  products={recommendations.slice(0, 12).map((m) => m.product)}
+  navigate={navigate}
+/>
         </>
       )}
     </Screen>

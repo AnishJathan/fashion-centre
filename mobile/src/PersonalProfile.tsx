@@ -242,7 +242,7 @@ const ready = phase === "ready" && !!verified && tryOnSession.current(verified.t
         </View>
       )}
 
-      <ProfileOptions
+      {/* <ProfileOptions
         key={account?.id || "guest"}
         account={account}
         navigate={navigate}
@@ -292,7 +292,7 @@ const ready = phase === "ready" && !!verified && tryOnSession.current(verified.t
             </View>
           </View>
         )}
-      </View>
+      </View> */}
 
       <Body>
         Only successful results from this app session appear here. The list clears when you sign out or restart the app.

@@ -1360,29 +1360,40 @@ function SignedInAccount({
         </Body>
       </View>
 
-      <Card>
-        {hasSavedPhoto && !photoError && (
-          <PhotoPreview
-            compact
-            key={photoVersion}
-            source={{
-              uri: configuredUrl("/api/users/me/photo?v=" + photoVersion),
-              cache: "reload",
-            }}
-            onError={onPhotoError}
-            onLoad={onPhotoLoad}
-            label="Saved account photo"
-          />
-        )}
-        {hasSavedPhoto && photoError && (
-          <>
-            <AccountNotice message="Your photo couldn’t load. Check your connection and try again." />
-            <Button label="Retry" secondary onPress={onRetryPhoto} />
-          </>
-        )}
-      </Card>
+{hasSavedPhoto && (
+  <Card>
+    {!photoError ? (
+      <PhotoPreview
+        compact
+        key={photoVersion}
+        source={{
+          uri: configuredUrl("/api/users/me/photo?v=" + photoVersion),
+          cache: "reload",
+        }}
+        onError={onPhotoError}
+        onLoad={onPhotoLoad}
+        label="Saved account photo"
+      />
+    ) : (
+      <>
+        <AccountNotice message="Your photo couldn’t load. Check your connection and try again." />
+        <Button label="Retry" secondary onPress={onRetryPhoto} />
+      </>
+    )}
+  </Card>
+)}
 
-      {editing ? (
+{!hasSavedPhoto ? (
+  <PhotoEditor onSaved={onSaved} />
+) : editing ? (
+  <>
+    <PhotoEditor onSaved={onSaved} />
+    <Button label="Cancel" secondary onPress={onCancelEdit} />
+  </>
+) : (
+  <Button label="Replace photo" secondary onPress={onEdit} />
+)}
+      {/* {editing ? (
         <>
           <PhotoEditor onSaved={onSaved} />
           <Button label="Cancel" secondary onPress={onCancelEdit} />
@@ -1393,7 +1404,7 @@ function SignedInAccount({
           secondary
           onPress={onEdit}
         />
-      )}
+      )} */}
 
       <Button
         label={studio ? "Return to Try On" : "Start browsing"}
