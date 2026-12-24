@@ -10,6 +10,7 @@ export const routeNames = [
   "orders",
   "order",
   "profile",
+  "style-analysis",
   "settings",
   "owner",
   "login",

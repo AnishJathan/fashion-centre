@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useIsFocused } from "@react-navigation/native";
 import { Text } from "./Typography";
 import { ActivityIndicator, AppState, Image, View, useWindowDimensions } from "react-native";
@@ -6,6 +6,9 @@ import { ProfileOptions } from "./ProfileOptions";
 import type { Route } from "./navigation";
 import { apiFetch, apiUrl } from "./core/api";
 import { Badge, Body, Button, Card, Heading, Icon, Screen, Title, usePalette } from "./ui";
+import { matchProducts } from "./styleMatching";
+import { ProductGrid } from "./ShoppingComponents";
+import { useApp } from "./state";
 import {
   profileGridColumns,
   sessionResultPath,
@@ -33,6 +36,7 @@ export function PersonalProfile(props: Props) {
 
 function ActivePersonalProfile({ navigate }: Props) {
   const p = usePalette();
+  const app = useApp();
   const { width, fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
 
@@ -75,6 +79,18 @@ useEffect(() => {
 const ready = phase === "ready" && !!verified && tryOnSession.current(verified.ticket);
   const account = ready ? verified.account : null;
   const looks = ready ? tryOnSession.read(verified.ticket) : [];
+  const styleRecommendations = useMemo(
+    () => matchProducts(app.products, app.stylePreferences),
+    [app.products, app.stylePreferences],
+  );
+  const hasSavedStylePreferences =
+  app.stylePreferences.occasions.length > 0 &&
+  app.stylePreferences.styles.length > 0 &&
+  app.stylePreferences.categories.length > 0 &&
+  app.stylePreferences.colours.length > 0 &&
+  (app.stylePreferences.fitPreferences?.length ?? 0) > 0 &&
+  app.stylePreferences.priorities.length > 0 &&
+  !!app.stylePreferences.budget;
   const unavailable = phase === "unavailable" || (phase === "ready" && !ready);
   const gridWidth = contentWidth || Math.min(width - 24, 680);
   const columns = profileGridColumns(gridWidth, fontScale);
@@ -97,9 +113,133 @@ const ready = phase === "ready" && !!verified && tryOnSession.current(verified.t
             : "Your shopping, preferences and try-ons."}
         </Body>
       </View>
+      {phase === "signed-out" && <Button label="Sign in" onPress={() => navigate({name:"login"})}/>}
+      <ProfileOptions key={account?.id || 'guest'} account={account} navigate={navigate} refresh={() => setRetry(value => value + 1)} />
+        {account && !app.stylePreferencesLoading && (
+        <Button
+          secondary
+          label={
+            hasSavedStylePreferences
+              ? "Edit Style Preferences"
+              : "Discover your style"
+          }
+          onPress={() => navigate({ name: "style-analysis" })}
+        />
+      )}
 
-      {phase === "signed-out" && (
-        <Button label="Sign in" onPress={() => navigate({ name: "login" })} />
+      {account && !app.stylePreferencesLoading && hasSavedStylePreferences && (
+        <View
+          style={{
+            padding: 14,
+            gap: 12,
+            borderRadius: 24,
+            backgroundColor: p.surface,
+            borderWidth: 1,
+            borderColor: p.line,
+          }}
+        >
+          <Text
+            accessibilityRole="header"
+            style={{ color: p.text, fontSize: 17, fontWeight: "700" }}
+          >
+            Your Style Preferences
+          </Text>
+
+          {[
+            { label: "Occasions", values: app.stylePreferences.occasions },
+            { label: "Styles", values: app.stylePreferences.styles },
+            { label: "Categories", values: app.stylePreferences.categories },
+            { label: "Colours", values: app.stylePreferences.colours },
+            { label: "Fit preferences", values: app.stylePreferences.fitPreferences ?? [] },
+            { label: "Shopping priorities", values: app.stylePreferences.priorities },
+            { label: "Budget", values: app.stylePreferences.budget ? [app.stylePreferences.budget] : [] },
+          ].map((item) => (
+            <View key={item.label} style={{ gap: 3 }}>
+              <Text style={{ color: p.accent, fontSize: 12, fontWeight: "700" }}>
+                {item.label}
+              </Text>
+              <Text style={{ color: p.text, fontSize: 13, lineHeight: 19 }}>
+                {item.values.join(", ") || "Not selected"}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {account && !app.stylePreferencesLoading && hasSavedStylePreferences && (
+      <View style={{ gap: 12 }}>
+        <View style={{ gap: 4 }}>
+          <Text
+            accessibilityRole="header"
+            style={{ color: p.text, fontSize: 17, fontWeight: "700" }}
+          >
+            Recommended for You
+          </Text>
+          <Body>
+            Products ranked using your saved style preferences.
+          </Body>
+        </View>
+
+        {styleRecommendations.length === 0 ? (
+          <ProfileNotice
+            title="No products available yet"
+            description="Recommendations will appear when products are added to the Fashion Centre catalogue."
+            icon="info"
+          />
+        ) : (
+          <ProductGrid
+            products={styleRecommendations.slice(0, 6).map((match) => match.product)}
+            onView={(product) =>
+              navigate({
+                name: "product",
+                productId: product.id,
+                brandId: product.brandId,
+              })
+            }
+            onTryOn={(product) =>
+              navigate({
+                name: "try-on",
+                productId: product.id,
+                brandId: product.brandId,
+              })
+            }
+          />
+        )}
+      </View>
+    )}
+
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <Text accessibilityRole="header" style={{ flex: 1, color: p.text, fontSize: 16, lineHeight: 22, fontWeight: "700" }}>Your try-ons</Text>
+        {ready && <Text accessibilityLabel={`${looks.length} completed try-ons in this app session`} style={{ paddingHorizontal: 10, paddingVertical: 4, backgroundColor: p.tint, color: p.accent, borderRadius: 24, fontSize: 12, fontWeight: "700" }}>{looks.length}</Text>}
+      </View>
+      {(!foreground) ? (
+        <View accessibilityLiveRegion="polite" style={{ padding: 12, gap: 8, alignItems: "center", backgroundColor: p.surface, borderRadius: 24 }}>
+          <ActivityIndicator color={p.accent} accessibilityLabel="Checking your account" />
+          <Body>Checking your account before showing your results…</Body>
+        </View>
+      ) : unavailable ? (
+        <ProfileNotice title="Your looks are hidden" description="We couldn’t verify your account. Check your connection and try again to view this session’s results." icon="info">
+          <Button label="Retry account check" secondary onPress={() => setRetry((value) => value + 1)} />
+          <Button label="Open account" secondary onPress={() => navigate({ name: "login" })} />
+        </ProfileNotice>
+      ) : phase === "signed-out" ? (
+        <ProfileNotice title="A space for your looks" description="Sign in to see try-ons completed during this app session." icon="image">
+          <Button label="Explore Try On" secondary icon="camera" onPress={() => navigate({ name: "prepare" })} />
+        </ProfileNotice>
+      ) : looks.length === 0 ? (
+        <ProfileNotice title="Your next look starts here" description="No completed try-ons in this app session yet. Choose a piece to get started." icon="camera">
+          <Button label="Try on a piece" icon="camera" onPress={() => navigate({ name: "prepare" })} />
+        </ProfileNotice>
+      ) : (
+        <View onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)} style={{ gap: 10 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <Text style={{ color: p.muted, flex: 1, fontSize: 12, lineHeight: 18 }}>Recent results · This app session</Text>
+            <Button label="New try-on" secondary icon="plus" onPress={() => navigate({ name: "prepare" })} />
+          </View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
+            {looks.map((look) => <View key={look.jobId} style={{ width: cardWidth }}><CompletedLook look={look} /></View>)}
+          </View>
+        </View>
       )}
 
       <ProfileOptions
