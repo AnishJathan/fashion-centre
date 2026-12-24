@@ -5,7 +5,7 @@ module.exports = ({ config }) => ({
   ios: {
     ...config.ios,
     googleServicesFile:
-      process.env.GOOGLE_SERVICES_IOS ||
+      process.env.GOOGLE_SERVICES_INFO_PLIST ||
       config.ios.googleServicesFile,
   },
 

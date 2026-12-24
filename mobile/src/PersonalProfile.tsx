@@ -5,7 +5,7 @@ import { ActivityIndicator, AppState, Image, View, useWindowDimensions } from "r
 import { ProfileOptions } from "./ProfileOptions";
 import type { Route } from "./navigation";
 import { apiFetch, apiUrl } from "./core/api";
-import { Body, Button, Icon, Screen, usePalette } from "./ui";
+import { Badge, Body, Button, Card, Heading, Icon, Screen, Title, usePalette } from "./ui";
 import {
   profileGridColumns,
   sessionResultPath,
@@ -19,6 +19,11 @@ import {
 type Props = { navigate: (route: Route) => void };
 type Verified = { account: ProfileAccount; ticket: AccountTicket };
 type Phase = "loading" | "ready" | "signed-out" | "unavailable";
+let lastVerified: Verified | null = null;
+
+// Returns null after sign-out or an account change
+const cached = () =>
+  lastVerified && tryOnSession.current(lastVerified.ticket) ? lastVerified : null;
 
 export function PersonalProfile(props: Props) {
   // Unmount private image views on every navigation away, then verify again on return.
@@ -30,40 +35,44 @@ function ActivePersonalProfile({ navigate }: Props) {
   const p = usePalette();
   const { width, fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
-  const [phase, setPhase] = useState<Phase>("loading");
-  const [verified, setVerified] = useState<Verified | null>(null);
+
   const [retry, setRetry] = useState(0);
   const [, setRevision] = useState(0);
   const [foreground, setForeground] = useState(AppState.currentState !== "background" && AppState.currentState !== "inactive");
+
+  const [phase, setPhase] = useState<Phase>(() => (cached() ? "ready" : "loading"));
+const [verified, setVerified] = useState<Verified | null>(cached);
+
   useEffect(() => tryOnSession.subscribe(() => setRevision((value) => value + 1)), []);
   useEffect(() => {
     const listener = AppState.addEventListener("change", (state) => {
       setForeground(state === "active");
       if (state === "active") setRetry((value) => value + 1);
-      setVerified(null);
-      setPhase("loading");
+
     });
     return () => listener.remove();
   }, []);
-  useEffect(() => {
-    const abort = new AbortController();
-    setVerified(null);
-    setPhase("loading");
-    if (foreground) {
-      void verifyProfileAccount(
-        () => apiFetch("/api/auth/me?include=contact", { signal: abort.signal, cache: "no-store" }),
-        () => !abort.signal.aborted,
-      ).then((result) => {
-        if (abort.signal.aborted) return;
-        setVerified(result);
-        setPhase(result ? "ready" : "signed-out");
-      }).catch(() => {
-        if (!abort.signal.aborted) setPhase("unavailable");
-      });
-    }
-    return () => abort.abort();
-  }, [retry, foreground]);
-  const ready = foreground && phase === "ready" && !!verified && tryOnSession.current(verified.ticket);
+useEffect(() => {
+  const abort = new AbortController();
+  const known = cached();
+  setVerified(known);
+  setPhase(known ? "ready" : "loading");
+  if (foreground) {
+    void verifyProfileAccount(
+      () => apiFetch("/api/auth/me?include=contact", { signal: abort.signal, cache: "no-store" }),
+      () => !abort.signal.aborted,
+    ).then((result) => {
+      if (abort.signal.aborted) return;
+      lastVerified = result;
+      setVerified(result);
+      setPhase(result ? "ready" : "signed-out");
+    }).catch(() => {
+      if (!abort.signal.aborted) setPhase("unavailable");
+    });
+  }
+  return () => abort.abort();
+}, [retry, foreground]);
+const ready = phase === "ready" && !!verified && tryOnSession.current(verified.ticket);
   const account = ready ? verified.account : null;
   const looks = ready ? tryOnSession.read(verified.ticket) : [];
   const unavailable = phase === "unavailable" || (phase === "ready" && !ready);
@@ -71,62 +80,83 @@ function ActivePersonalProfile({ navigate }: Props) {
   const columns = profileGridColumns(gridWidth, fontScale);
   // Account for real gaps instead of percentages that wrap a second card off the row.
   const cardWidth = columns === 1 ? "100%" : Math.max(0, (gridWidth - (columns - 1) * 10) / columns);
+  if (phase === "loading") {
+  return (
+    <Screen>
+      <ActivityIndicator color={p.accent} accessibilityLabel="Checking your account" />
+    </Screen>
+  );
+}
   return (
     <Screen contentContainerStyle={{ maxWidth: 704, gap: 12 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 10, backgroundColor: p.tint, borderRadius: 24 }}>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 40, height: 40, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: p.accent }}>
-          <Icon name="user" size={20} color={p.onAccent} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text accessibilityRole="header" style={{ color: p.text, fontSize: 18, lineHeight: 24, fontWeight: "700" }}>
-            {account?.firstName || "Your profile"}
-          </Text>
-          <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
-            {account ? account.phone || "Signed in" : "Your shopping, preferences and try-ons."}
-          </Text>
-        </View>
+      <View style={{ gap: 4, paddingTop: 8 }}>
+        <Title>{account?.firstName ? `Hi, ${account.firstName}` : "Your profile"}</Title>
+        <Body>
+          {account
+            ? account.phone || "Signed in"
+            : "Your shopping, preferences and try-ons."}
+        </Body>
       </View>
-      {phase === "signed-out" && <Button label="Sign in" onPress={() => navigate({name:"login"})}/>}
-      <ProfileOptions key={account?.id || 'guest'} account={account} navigate={navigate} refresh={() => setRetry(value => value + 1)} />
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <Text accessibilityRole="header" style={{ flex: 1, color: p.text, fontSize: 16, lineHeight: 22, fontWeight: "700" }}>Your try-ons</Text>
-        {ready && <Text accessibilityLabel={`${looks.length} completed try-ons in this app session`} style={{ paddingHorizontal: 10, paddingVertical: 4, backgroundColor: p.tint, color: p.accent, borderRadius: 24, fontSize: 12, fontWeight: "700" }}>{looks.length}</Text>}
-      </View>
-      {(phase === "loading" || !foreground) ? (
-        <View accessibilityLiveRegion="polite" style={{ padding: 12, gap: 8, alignItems: "center", backgroundColor: p.surface, borderRadius: 24 }}>
-          <ActivityIndicator color={p.accent} accessibilityLabel="Checking your account" />
-          <Body>Checking your account before showing your results…</Body>
-        </View>
-      ) : unavailable ? (
-        <ProfileNotice title="Your looks are hidden" description="We couldn’t verify your account. Check your connection and try again to view this session’s results." icon="info">
-          <Button label="Retry account check" secondary onPress={() => setRetry((value) => value + 1)} />
-          <Button label="Open account" secondary onPress={() => navigate({ name: "login" })} />
-        </ProfileNotice>
-      ) : phase === "signed-out" ? (
-        <ProfileNotice title="A space for your looks" description="Sign in to see try-ons completed during this app session." icon="image">
-          <Button label="Explore Try On" secondary icon="camera" onPress={() => navigate({ name: "prepare" })} />
-        </ProfileNotice>
-      ) : looks.length === 0 ? (
-        <ProfileNotice title="Your next look starts here" description="No completed try-ons in this app session yet. Choose a piece to get started." icon="camera">
-          <Button label="Try on a piece" icon="camera" onPress={() => navigate({ name: "prepare" })} />
-        </ProfileNotice>
-      ) : (
-        <View onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)} style={{ gap: 10 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            <Text style={{ color: p.muted, flex: 1, fontSize: 12, lineHeight: 18 }}>Recent results · This app session</Text>
-            <Button label="New try-on" secondary icon="plus" onPress={() => navigate({ name: "prepare" })} />
-          </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
-            {looks.map((look) => <View key={look.jobId} style={{ width: cardWidth }}><CompletedLook look={look} /></View>)}
-          </View>
-        </View>
+
+      {phase === "signed-out" && (
+        <Button label="Sign in" onPress={() => navigate({ name: "login" })} />
       )}
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingHorizontal: 2 }}>
-        <Icon name="info" size={16} color={p.muted} />
-        <Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 18 }}>
-          Older account history isn’t available yet. Only successful results seen in this app session can appear here. This list clears when you sign out or restart the app. Images may become unavailable.
-        </Text>
+
+      <ProfileOptions
+        key={account?.id || "guest"}
+        account={account}
+        navigate={navigate}
+        refresh={() => setRetry((value) => value + 1)}
+      />
+
+      <View style={{ gap: 10, paddingTop: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Heading>Your try-ons</Heading>
+          {ready && (
+            <Badge>{looks.length} this session</Badge>
+          )}
+        </View>
+
+        {(!foreground) ? (
+          <Card>
+            <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <ActivityIndicator color={p.accent} accessibilityLabel="Checking your account" />
+              <Body>Checking your account…</Body>
+            </View>
+          </Card>
+        ) : unavailable ? (
+          <Card>
+            <Body>We couldn’t verify your account. Check your connection and try again.</Body>
+            <Button label="Retry account check" secondary onPress={() => setRetry((value) => value + 1)} />
+            <Button label="Open account" secondary onPress={() => navigate({ name: "login" })} />
+          </Card>
+        ) : phase === "signed-out" ? (
+          <Card>
+            <Body>Sign in to see try-ons you complete in this app session.</Body>
+            <Button label="Explore Try On" secondary onPress={() => navigate({ name: "prepare" })} />
+          </Card>
+        ) : looks.length === 0 ? (
+          <Card>
+            <Body>No completed try-ons in this session yet.</Body>
+            <Button label="Try on a piece" onPress={() => navigate({ name: "prepare" })} />
+          </Card>
+        ) : (
+          <View onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)} style={{ gap: 10 }}>
+            <Button label="New try-on" secondary onPress={() => navigate({ name: "prepare" })} />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
+              {looks.map((look) => (
+                <View key={look.jobId} style={{ width: cardWidth }}>
+                  <CompletedLook look={look} />
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
       </View>
+
+      <Body>
+        Only successful results from this app session appear here. The list clears when you sign out or restart the app.
+      </Body>
     </Screen>
   );
 }

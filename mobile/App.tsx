@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Text } from "./src/Typography";
+import Svg, { Path } from "react-native-svg";
 import {
   ActivityIndicator,
   Keyboard,
   Platform,
+  Pressable,
   ScrollView,
   View,
   useWindowDimensions,
@@ -132,43 +134,13 @@ function ShellContent({
           ? navigation.replace("profile", route.brandId ? { brandId: route.brandId } : {})
           : navigation.replace("home");
   const brand = app.brands.find((b) => b.id === route.brandId);
-  // const [keyboardVisible, setKeyboardVisible] = useState(false);
-  // useEffect(() => {
-  //   const show = Keyboard.addListener(
-  //     Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
-  //     () => setKeyboardVisible(true),
-  //   );
-  //   const hide = Keyboard.addListener(
-  //     Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide",
-  //     () => setKeyboardVisible(false),
-  //   );
-  //   return () => {
-  //     show.remove();
-  //     hide.remove();
-  //   };
-  // }, []);
-  // function switchTab(name: BottomTabName) {
-  //   const { name: destination, ...params } = tabDestination(name, route);
-  //   Keyboard.dismiss();
-  //   if (
-  //     destination === route.name &&
-  //     JSON.stringify(params) === JSON.stringify(nativeRoute.params || {})
-  //   )
-  //     return;
-  //   navigation.reset({ index: 0, routes: [{ name: destination, params }] });
-  // }
-  // const openTryOn = () => {
-  //   Keyboard.dismiss();
-  //   const { name, ...params } = tryOnDestination(route, app.products, app.brands);
-  //   // This is an action, not a root-tab switch: Back returns to this screen.
-  //   // Use the validated destination directly instead of inheriting stale scope.
-  //   navigation.navigate(name, params);
-  // };
+
   const exitStore = () => navigation.reset({ index: 0, routes: [{ name: "home" }] });
   const showTabs = showsDock(route);
   const brandRoot = route.name === "brand" || route.name === "home";
   useEffect(() => {
     const identity = brand ? brandExperience(brand.id, app.theme) : undefined;
+    const home = route.name === "home" && !route.brandId;   
     navigation.setOptions({
       title: brand ? brand.name : labels[route.name],
       headerStyle: { backgroundColor: palette.surface },
@@ -177,28 +149,49 @@ function ShellContent({
       contentStyle: { backgroundColor: palette.background },
       // The identity row stays stable. Return and store navigation sit below it.
       header: () => (
-        <PaletteProvider palette={palette}><View style={{ paddingTop: insets.top, paddingLeft: Math.max(metrics.gap, insets.left), paddingRight: Math.max(metrics.gap, insets.right), backgroundColor: palette.background, borderBottomWidth: 1, borderColor: palette.line }}>
-          <View testID="compact-shell-header" style={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 4 }}>
-            {!brand && (route.name === "home" || route.name === "login") && <AppMark background={palette.accent} ink={palette.onAccent} />}
-            {!!brand && <BrandMark id={brand.id} name={brand.name} size={24} />}
-            <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 4, paddingVertical: 5 }}>
-              <Text accessibilityRole="header" style={{ color: palette.text, fontSize: 21, lineHeight: 27, fontFamily: displayFont }}>{brand?.name || (route.name === "login" ? "Fashion Centre" : labels[route.name])}</Text>
-              {!!route.brandId && brandRoot && <Text style={{color:palette.muted,fontSize:12}}>Storefront</Text>}
-              {!!route.brandId && !brandRoot && <Text style={{ color: palette.muted, fontSize: 12, lineHeight: 16 }}>{labels[route.name]}</Text>}
-            </View>
-            {showTabs && <StyleAssistant products={app.products} onNavigate={go} brandId={route.brandId} currentProductId={route.productId} catalogueLoading={app.catalogueLoading} catalogueError={app.catalogueError} launcherMode="inline" />}
-            {route.name === "profile" && <IconButton name="settings" label="Open settings" onPress={() => go({ name: "settings" })} />}
+        <PaletteProvider palette={palette}><View style={{ paddingTop: insets.top+12, paddingLeft: Math.max(metrics.gap, insets.left), paddingRight: Math.max(metrics.gap, insets.right), backgroundColor: palette.header, borderBottomLeftRadius: 32, borderBottomRightRadius: 32, paddingBottom: home ? 15 : 8, gap: home ? 6 : 0 }}>
+          {home ? (
+            <>
+              <View testID="compact-shell-header" style={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Your profile" onPress={() => go({ name: "login" })} style={{ width: 44, height: 44, borderRadius: 22, overflow: "hidden" }}>
+                <AppMark background={palette.accent} ink={palette.onAccent} size={40} />
+              </Pressable>
+                <Text accessibilityRole="header" style={{ flex: 1, textAlign: "center", color: palette.text, fontFamily: displayFont, fontSize: 20, lineHeight: 22, letterSpacing: 1 }}>Fashion Centre</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Notifications" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: palette.tint, alignItems: "center", justifyContent: "center" }}>
+                  <Svg width={20} height={20} viewBox="0 0 24 24" accessible={false}>
+                    <Path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8" fill="none" stroke={palette.text} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+                    <Path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" fill="none" stroke={palette.text} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+                  </Svg>
+                  <View style={{ position: "absolute", top: 9, right: 10, width: 10, height: 10, borderRadius: 5, backgroundColor: palette.accent, borderWidth: 2, borderColor: palette.tint }} />
+                </Pressable>
+              </View>
+
+            </>
+          ) : (
+        <View testID="compact-shell-header" style={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 4 }}>
+          {!["home", "login", "login-demo"].includes(route.name) && (
+                <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+              onPress={back}
+              style={({ pressed }) => ({ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.65 : 1 })}
+            >
+              <Icon name="arrow-left" size={20} color={palette.text} />
+            </Pressable>
+          )}
+          {!brand && (route.name === "home" || route.name === "login") && <AppMark background={palette.accent} ink={palette.onAccent} />}
+          {!!brand && <BrandMark id={brand.id} name={brand.name} size={40} />}
+          <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 4, paddingVertical: 5 }}>
+            <Text accessibilityRole="header" style={{ color: palette.text, fontSize: 21, lineHeight: 27, fontFamily: displayFont }}>{brand?.name || (route.name === "login" ? "Fashion Centre" : labels[route.name])}</Text>
+            {!!route.brandId && brandRoot && <Text style={{color:palette.muted,fontSize:12}}>Storefront</Text>}
+            {!!route.brandId && !brandRoot && <Text style={{ color: palette.muted, fontSize: 8, lineHeight: 16 }}>{labels[route.name]}</Text>}
           </View>
-          {(!isRootTab(route.name) || !!route.brandId) && <View testID="shell-return-row" style={{ minHeight: metrics.touch, flexDirection: "row", alignItems: "center" }}>
-            {!!route.brandId && brandRoot ? (
-              <IconButton name="arrow-left" caption="Marketplace" label="Exit store view and return to Fashion Centre" onPress={exitStore} />
-            ) : !isRootTab(route.name) || !!route.brandId ? (
-              <IconButton name="arrow-left" caption="Back" label="Go back" onPress={back} />
-            ) : null}
-            <View style={{flex: 1}}/>
-            {!!route.brandId && <IconButton name="grid" label={`Switch store, current store ${brand?.name || route.brandId}`} onPress={() => go({ name: "brands" })} />}
-            {!!route.brandId && !brandRoot && <IconButton name="home" label="Exit store view and return to Fashion Centre" onPress={exitStore} />}
-          </View>}
+          {showTabs && <StyleAssistant products={app.products} onNavigate={go} brandId={route.brandId} currentProductId={route.productId} catalogueLoading={app.catalogueLoading} catalogueError={app.catalogueError} launcherMode="inline" />}
+          {route.name === "profile" && <IconButton name="settings" label="Open settings" onPress={() => go({ name: "settings" })} />}
+        </View>
+                  )}
+  <View style={{ flex: 1 }} />
+  
         </View></PaletteProvider>
       ),
     });
@@ -231,18 +224,18 @@ function ShellContent({
             <View
               style={{
                 paddingHorizontal: Math.max(16, insets.left, insets.right),
-                paddingVertical: 1,
-                backgroundColor: palette.tint,
+                paddingVertical: 1.5,
+                backgroundColor: palette.text,
                 flexDirection: "row",
                 gap: 6,
                 alignItems: "center",
                 justifyContent: "center",
               }}
             >
-              <Icon name="info" size={12} color={palette.muted} />
+              <Icon name="info" size={12} color={palette.tint} />
               <Text
                 style={{
-                  color: palette.muted,
+                  color: palette.tint,
                   fontSize: 12,
                   lineHeight: 16,
                   textAlign: "center",

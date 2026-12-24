@@ -1,6 +1,6 @@
 import {isLiveStore,storeCheckout} from "./core/storeCheckout";
 import {apiFetch} from "./core/api";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Text } from "./Typography";
 import {
   Linking,
@@ -10,6 +10,7 @@ import {
   ScrollView,
   View,
   useWindowDimensions,
+  Image,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,7 +21,7 @@ import {
 import { useApp } from "./state";
 import { ExperienceIntro } from "./Experience.tsx";
 import { BrandMark } from "./BrandMark";
-import { CommerceHome } from "./CommerceHome.tsx";
+import { CommerceHome, StoreRail } from "./CommerceHome.tsx";
 import { BrandStorefront } from "./BrandStorefront";
 import { moods, moodProducts, type MoodId } from "./experience.ts";
 import type { Route } from "./navigation";
@@ -46,6 +47,7 @@ import {
   Photo,
   usePalette,
   Status,
+  Title,
 } from "./ui";
 import {
   ProductGrid,
@@ -55,7 +57,30 @@ import {
   ShoppingLine,
   ShoppingNotice,
 } from "./ShoppingComponents";
+import { HomeProductCard } from "./CommerceHome.tsx";
 type Props = { route: Route; navigate: (r: Route) => void; back: () => void };
+import { FilterModal } from "./FilterModal";
+import { homeCategories, homePrice } from "./commerceHome.ts";
+
+export function HeaderBack({ onPress }: { onPress: () => void }) {
+  const palette = usePalette();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Go back"
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minWidth: 48,
+        minHeight: 48,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: pressed ? 0.65 : 1,
+      })}
+    >
+      <Icon name="arrow-left" size={20} color={palette.text} />
+    </Pressable>
+  );
+}
 
 /** One line of small visual pills, with full-size touch targets and uncapped text. */
 function CatalogueChoices({ label, value, options, onChange, showLabel = false }: {
@@ -116,6 +141,106 @@ export function ShoppingScreen(props: Props) {
     return <CatalogueViewer key={props.route.productId} {...props} />;
   return <ShoppingPage key={[props.route.name, props.route.brandId, props.route.productId, props.route.orderId].join(":")} {...props} />;
 }
+const StoreCard = React.memo(function StoreCard({ brandId, navigate }: { brandId: string; navigate: (r: Route) => void }) {
+  const a = useApp();
+  const p = usePalette();
+  const brand = a.brands.find(b => b.id === brandId);
+
+  const following = !!brand && a.followed.includes(brand.id);
+
+  const categories = useMemo(
+    () => (brand ? [...new Set(brand.products.map(x => x.category).filter(Boolean))] : []),
+    [brand]
+  );
+
+  // Limit to a reasonable number so the strip stays light
+  const photos = useMemo(
+    () => (brand ? brand.products.filter(x => !!x.image).slice(0, 12) : []),
+    [brand]
+  );
+
+  if (!brand) return null;
+
+  const open = () => navigate({ name: "brand", brandId: brand.id });
+
+  return (
+    <View style={{ borderRadius: 20, backgroundColor: p.tint, padding: 14, gap: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <BrandMark id={brand.id} name={brand.name} size={44} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: "700" }}>{brand.name}</Text>
+          <Text style={{ color: p.muted, fontSize: 12 }}>{brand.products.length} pieces</Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${following ? "Unfollow" : "Follow"} ${brand.name}`}
+          accessibilityState={{ selected: following }}
+          onPress={() => { void a.toggleFollowed(brand.id); }}
+          style={{
+            minHeight: 36,
+            paddingHorizontal: 14,
+            borderRadius: 999,
+            borderWidth: 1,
+            borderColor: p.accent,
+            backgroundColor: following ? p.accent : p.surface,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Text style={{ color: following ? p.surface : p.accent, fontSize: 12, fontWeight: "700" }}>
+            {following ? "✓ Following" : "+ Follow"}
+          </Text>
+        </Pressable>
+      </View>
+
+      {!!categories.length && (
+        <Text numberOfLines={2} style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>{categories.join(", ")}</Text>
+      )}
+
+      {!!photos.length && (
+        <FlatList
+          horizontal
+          data={photos}
+          keyExtractor={item => item.id}
+          showsHorizontalScrollIndicator={false}
+          initialNumToRender={3}
+          maxToRenderPerBatch={2}
+          windowSize={3}
+          removeClippedSubviews
+          ItemSeparatorComponent={() => <View style={{ width: 10 }} />}
+          renderItem={({ item }) => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`View ${item.name}`}
+              onPress={() => navigate({ name: "product", productId: item.id, brandId: brand.id })}
+              style={{ width: 150, borderRadius: 14, overflow: "hidden", backgroundColor: p.surface }}
+            >
+              <Photo embedded uri={item.image} label={item.name} height={160} allowRetry={false} />
+            </Pressable>
+          )}
+        />
+      )}
+
+      <Button label="Visit store" onPress={open} />
+    </View>
+  );
+});
+function CatalogueGrid({ products, navigate }: { products: Product[]; navigate: (r: Route) => void }) {
+  const [width, setWidth] = useState(0);
+  const gap = 10;
+  const columns = width >= 600 ? 3 : 2;
+  const cardWidth = Math.floor((width - gap * (columns - 1)) / columns);
+  return (
+    <View
+      onLayout={e => setWidth(e.nativeEvent.layout.width)}
+      style={{ flexDirection: "row", flexWrap: "wrap", columnGap: gap, rowGap: 16 }}
+    >
+      {width > 0 && products.map(product => (
+        <HomeProductCard key={product.id} product={product} cardWidth={cardWidth} navigate={navigate} />
+      ))}
+    </View>
+  );
+}
 function ShoppingPage(props: Props) {
   const a = useApp();
   const scroll = useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -123,6 +248,7 @@ function ShoppingPage(props: Props) {
   // Home owns its virtualized list and pinned controls. Never nest that list in
   // Screen's vertical ScrollView; browse/detail routes keep their existing shell.
   if (content.type === CommerceHome) return content;
+  
   const showDirectory = props.route.name === "stores";
   const loading = showDirectory ? a.directoryLoading : a.catalogueLoading;
   return <Screen scrollRef={scroll} contentContainerStyle={{ paddingTop: 6, gap: 8 }}>
@@ -157,6 +283,7 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [messageError, setMessageError] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(24);
   const submitting = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -173,41 +300,68 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
       return () => gate.current.blur();
     }, []),
   );
-  const scoped = a.products.filter(
-    (p) => !route.brandId || p.brandId === route.brandId,
+    const scoped = useMemo(
+    () => a.products.filter((p) => !route.brandId || p.brandId === route.brandId),
+    [a.products, route.brandId],
   );
+  const categories = useMemo(() => homeCategories(scoped), [scoped]);
+  const currencies = useMemo(
+    () => [...new Set(scoped.flatMap((p) => p.variants.map((v) => v.currency)))].sort(),
+    [scoped],
+  );
+
   const product = a.products.find((p) => p.id === route.productId);
   const brand = a.brands.find((b) => b.id === route.brandId);
-  function bagOrdersSwitch() {
-    const sections = [
-      { name: "cart" as const, label: "Bag", icon: "shopping-bag" as const },
-      { name: "orders" as const, label: "Orders", icon: "check-circle" as const },
-    ];
-    return (
-      <View testID="bag-orders-switch" accessibilityRole="tablist" accessibilityLabel="Bag and orders" style={{ flexDirection: "row", gap: 4, borderBottomWidth: 1, borderColor: palette.line }}>
-        {sections.map(section => {
-          const selected = route.name === section.name;
-          return (
-            <Pressable
-              key={section.name}
-              testID={`bag-section-${section.name}`}
-              accessibilityRole="tab"
-              accessibilityLabel={section.label}
-              accessibilityState={{ selected }}
-              accessibilityHint={section.name === "orders" ? "View demo orders saved on this device." : "View your current selection."}
-              onPress={() => { if (!selected) navigate({ name: section.name, brandId: route.brandId }); }}
-              style={({ pressed }) => ({ flex: 1, minWidth: 48, minHeight: 48, paddingVertical: 4, justifyContent: "center", opacity: pressed ? 0.7 : 1 })}
+
+function bagOrdersSwitch() {
+  const tabs = [
+    { name: "cart" as const, label: "Bag" },
+    { name: "orders" as const, label: "Orders" },
+  ];
+  return (
+    <View
+      testID="bag-orders-switch"
+      accessibilityRole="tablist"
+      accessibilityLabel="Bag and orders"
+      style={{ flexDirection: "row", borderBottomWidth: 1, borderBottomColor: palette.line }}
+    >
+      {tabs.map((tab) => {
+        const selected = route.name === tab.name;
+        return (
+          <Pressable
+            key={tab.name}
+            testID={`bag-section-${tab.name}`}
+            accessibilityRole="tab"
+            accessibilityLabel={tab.label}
+            accessibilityState={{ selected }}
+            onPress={() => {
+              if (!selected) navigate({ name: tab.name, brandId: route.brandId });
+            }}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 48,
+              alignItems: "center",
+              justifyContent: "center",
+              borderBottomWidth: 2,
+              borderBottomColor: selected ? palette.accent : "transparent",
+              opacity: pressed ? 0.7 : 1,
+            })}
+          >
+            <Text
+              style={{
+                color: selected ? palette.accent : palette.muted,
+                fontSize: 14,
+                fontWeight: "700",
+              }}
             >
-              <View style={{ minHeight: 30, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 24, backgroundColor: selected ? palette.tint : "transparent", alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 }}>
-                <Icon name={section.icon} size={16} color={selected ? palette.accent : palette.muted} />
-                <Text style={{ color: selected ? palette.accent : palette.muted, fontSize: 13, lineHeight: 18, fontWeight: selected ? "600" : "500", flexShrink: 1 }}>{section.label}</Text>
-              </View>
-            </Pressable>
-          );
-        })}
-      </View>
-    );
-  }
+              {tab.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
   function prices(lines: CartLine[]) {
     return totals(
       lines.flatMap((l) => {
@@ -229,50 +383,126 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
   function cartLine(l: CartLine, i: number, editable = true) {
     const { product: p, variant: v, available } = resolveLine(l, a.products);
     const name = p?.name || l.name || "Unavailable item";
+    const details = [
+      l.size,
+      v ? Object.values(v.options).join(" / ") : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
     return (
-      <ShoppingCard key={l.productId + (l.variantKey || l.size) + i}>
-        <ShoppingLine compact image={p?.image} name={name}>
-          <Body>
-            {l.size} · Quantity {l.quantity}
-          </Body>
-          {v && (
-            <>
-              <Body>
-                {Object.entries(v.options)
-                  .map(([key, value]) => `${key}: ${value}`)
-                  .join(" · ")}
-              </Body>
-              <Body>{money(v.amount, v.currency)} each</Body>
-            </>
+      <View
+        key={l.productId + (l.variantKey || l.size) + i}
+        style={{
+          gap: 10,
+          paddingVertical: 12,
+          borderBottomWidth: 1,
+          borderBottomColor: palette.line,
+        }}
+      >
+        <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
+          <View
+            style={{
+              width: 64,
+              height: 80,
+              borderRadius: 12,
+              overflow: "hidden",
+              backgroundColor: palette.tint,
+            }}
+          >
+            {!!p?.image && (
+              <Image
+                source={{ uri: p.image }}
+                accessibilityLabel={name}
+                resizeMode="cover"
+                style={{ width: "100%", height: "100%" }}
+              />
+            )}
+          </View>
+
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text
+              numberOfLines={2}
+              style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}
+            >
+              {name}
+            </Text>
+            {!!details && (
+              <Text style={{ color: palette.muted, fontSize: 12 }}>
+                {details}
+              </Text>
+            )}
+            {v && (
+              <Text style={{ color: palette.muted, fontSize: 12 }}>
+                {money(v.amount, v.currency)} each
+              </Text>
+            )}
+          </View>
+
+          {editable && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${name} from cart`}
+              onPress={() => {
+                void a.dispatch({ type: "remove", ...l });
+              }}
+              style={({ pressed }) => ({
+                minWidth: 48,
+                minHeight: 48,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.65 : 1,
+              })}
+            >
+              <Icon name="x" size={18} color={palette.muted} />
+            </Pressable>
           )}
-        </ShoppingLine>
+        </View>
+
         {!available && (
-          <ShoppingNotice compact title="This selection is unavailable">
-            Its store is disabled, catalogue unavailable, or variant no longer
-            offered. Your selection is preserved.
-          </ShoppingNotice>
+          <Text style={{ color: palette.error, fontSize: 12, lineHeight: 17 }}>
+            This selection is unavailable. Its store is disabled, the catalogue
+            is unavailable, or the variant is no longer offered. Your selection
+            is kept.
+          </Text>
         )}
-        {editable && (
+
+        {editable ? (
           <View
             style={{
               flexDirection: "row",
-              flexWrap: "wrap",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: 6,
             }}
           >
-            <Row>
-              <Button
-                secondary
-                style={{ minWidth: 48, minHeight: 48, paddingHorizontal: 8 }}
-                label="−"
+            <Text style={{ color: palette.muted, fontSize: 12 }}>Quantity</Text>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                borderWidth: 1,
+                borderColor: palette.line,
+                borderRadius: 24,
+                overflow: "hidden",
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={`Decrease quantity of ${name}`}
                 disabled={l.quantity === 1}
                 onPress={() => {
                   void a.dispatch({ type: "adjust", ...l, delta: -1 });
                 }}
-              />
+                style={({ pressed }) => ({
+                  width: 44,
+                  height: 40,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: l.quantity === 1 ? 0.35 : pressed ? 0.65 : 1,
+                })}
+              >
+                <Text style={{ color: palette.text, fontSize: 18 }}>−</Text>
+              </Pressable>
               <Text
                 accessibilityLabel={`Quantity ${l.quantity}`}
                 style={{
@@ -285,28 +515,32 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
               >
                 {l.quantity}
               </Text>
-              <Button
-                secondary
-                style={{ minWidth: 48, minHeight: 48, paddingHorizontal: 8 }}
-                label="+"
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={`Increase quantity of ${name}`}
                 disabled={l.quantity >= MAX_QUANTITY}
                 onPress={() => {
                   void a.dispatch({ type: "adjust", ...l, delta: 1 });
                 }}
-              />
-            </Row>
-            <Button
-              secondary
-              label="Remove"
-              accessibilityLabel={`Remove ${name} from cart`}
-              onPress={() => {
-                void a.dispatch({ type: "remove", ...l });
-              }}
-            />
+                style={({ pressed }) => ({
+                  width: 44,
+                  height: 40,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity:
+                    l.quantity >= MAX_QUANTITY ? 0.35 : pressed ? 0.65 : 1,
+                })}
+              >
+                <Text style={{ color: palette.text, fontSize: 18 }}>+</Text>
+              </Pressable>
+            </View>
           </View>
+        ) : (
+          <Text style={{ color: palette.muted, fontSize: 12 }}>
+            Quantity {l.quantity}
+          </Text>
         )}
-      </ShoppingCard>
+      </View>
     );
   }
   if (route.name === "stores")
@@ -377,15 +611,12 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
     return (
       <>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}><Text accessibilityRole="header" style={{ fontSize: 14, fontWeight: "600", color: palette.text }}>{a.brands.length} demo stores</Text><Pressable accessibilityRole="button" accessibilityLabel="Manage demo stores" onPress={() => navigate({ name: "stores" })} style={{ minHeight: 48, paddingHorizontal: 8, justifyContent: "center" }}><Text style={{ fontSize: 12, color: palette.accent, fontWeight: "600" }}>Manage</Text></Pressable></View>
-        <View style={{ gap: 0 }}>
-          {a.brands.map(b => <View key={b.id} style={{ minHeight: 60, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderColor: palette.line, gap: 8 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Open ${b.name} storefront`} onPress={() => navigate({ name: "brand", brandId: b.id })} style={{ minHeight: 56, flex: 1, flexDirection: "row", alignItems: "center", gap: 9 }}><BrandMark id={b.id} name={b.name} size={28} /><View style={{ flex: 1, gap: 2 }}><Text numberOfLines={1} style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}>{b.name}</Text><Text style={{ color: palette.muted, fontSize: 11 }}>{b.products.length} demo pieces</Text></View><Icon name="chevron-right" size={14} color={palette.muted} /></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${a.followed.includes(b.id) ? "Unfollow" : "Follow"} ${b.name}`} accessibilityState={{ selected: a.followed.includes(b.id) }} onPress={() => { void a.toggleFollowed(b.id); }} style={{ minWidth: 76, minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 }}><Icon name={a.followed.includes(b.id) ? "check" : "plus"} size={14} color={palette.accent} /><Text style={{ fontSize: 11, color: palette.accent, fontWeight: "600" }}>{a.followed.includes(b.id) ? "Following" : "Follow"}</Text></Pressable>
-          </View>)}
+        <View style={{ gap: 12 }}>
+          {a.brands.map(b => <StoreCard key={b.id} brandId={b.id} navigate={navigate} />)}
         </View>
         {!a.brands.length && !a.catalogueLoading && <ShoppingEmpty title="Find your first store" description="Add a demo store to bring its collection into your centre." action="Manage demo stores" onPress={() => navigate({ name: "stores" })} />}
-        {!!a.products.length && <><Text accessibilityRole="header" style={{ fontSize: 14, fontWeight: "600", color: palette.text, marginTop: 4 }}>From your stores</Text><ProductGrid products={a.products.slice(0, 8)} onView={piece => navigate({ name: "product", productId: piece.id, brandId: piece.brandId })} onTryOn={piece => navigate({ name: "try-on", productId: piece.id, brandId: piece.brandId })} /></>}
-      </>
+        {/* {!!a.products.length && <><Text accessibilityRole="header" style={{ fontSize: 14, fontWeight: "600", color: palette.text, marginTop: 4 }}>From your stores</Text><CatalogueGrid products={a.products.slice(0, 8)} navigate={navigate} /></>}     */}
+         </> 
     );
   if (route.name === "product") {
     if (!product)
@@ -405,121 +636,104 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
     const v =
       product.variants.find((v) => v.key === variantKey) ||
       defaultVariant(product);
+      const addToCart = () => {
+  if (!v || submitting.current) return;
+  const token = gate.current.capture();
+  const existing = a.commerce.cart.find(l => l.productId === product.id && l.variantKey === v.key);
+  if (existing && existing.quantity >= MAX_QUANTITY) {
+    setMessageError(true);
+    setMessage(`Not added. Maximum ${MAX_QUANTITY} of this variant per demo cart.`);
+    return;
+  }
+  submitting.current = true;
+  setBusy(true);
+  setMessage("");
+  void a.dispatch({ type: "add", product, variantKey: v.key })
+    .then(ok => {
+      if (!gate.current.permits(token)) return;
+      setMessageError(!ok);
+      setMessage(ok ? "Added to your local demo cart." : "Not added. Check the quantity limit or storage message.");
+    })
+    .catch(() => {
+      if (!gate.current.permits(token)) return;
+      setMessageError(true);
+      setMessage("Not added. Check the storage message and retry.");
+    })
+    .finally(() => {
+      submitting.current = false;
+      if (mounted.current) setBusy(false);
+    });
+};
     return (
       <>
-        <View>
-        <Photo
-          key={product.image}
-          uri={product.image}
-          label={product.name}
-          height={Math.min(460, Math.max(200, window.width - 32))}
-        />
-        <Button label="Try on this piece" icon="camera" disabled={!product.image} onPress={() => navigate({ name: "try-on", productId: product.id, brandId: product.brandId })} style={{ position: "absolute", bottom: 12, right: 12, minHeight: 48, paddingHorizontal: 14 }} />
-        </View>
-        <ShoppingHeader
-          eyebrow={product.brandName}
-          title={product.name}
-          description={`${product.category} · Fictional demo piece`}
-        />
-        <Button
-          secondary
-          icon="image"
-          label="View catalogue photos"
-          disabled={!product.image}
-          onPress={() =>
-            navigate({
-              name: "photos",
-              productId: product.id,
-              brandId: product.brandId,
-            })
-          }
-        />
-        <Card>
-          {v ? (
-            <Heading>{money(v.amount, v.currency)}</Heading>
-          ) : (
-            <Body>No variants supplied for this piece.</Body>
-          )}
-          <Choices
-            label="Choose variant"
-            value={v?.key || ""}
-            options={product.variants.map((v) => ({
-              value: v.key,
-              label: `${v.title} · ${Object.values(v.options).join(" / ")}${v.available ? "" : " · Unavailable"}`,
-            }))}
-            onChange={setVariantKey}
-          />
-          {v && !v.available && (
-            <Status
-              message="This variant is unavailable. Choose another option to add it to your cart."
-              error
-            />
-          )}
-          <Button
-            label={busy ? "Adding…" : "Add to demo cart"}
-            icon="shopping-bag"
-            busy={busy}
-            disabled={!v?.available || busy}
-            onPress={() => {
-              if (!v || submitting.current) return;
-              const token = gate.current.capture();
-              const existing = a.commerce.cart.find(
-                (l) => l.productId === product.id && l.variantKey === v.key,
-              );
-              if (existing && existing.quantity >= MAX_QUANTITY) {
-                setMessageError(true);
-                setMessage(
-                  `Not added. Maximum ${MAX_QUANTITY} of this variant per demo cart.`,
-                );
-                return;
-              }
-              submitting.current = true;
-              setBusy(true);
-              setMessage("");
-              void a
-                .dispatch({ type: "add", product, variantKey: v.key })
-                .then((ok) => {
-                  if (!gate.current.permits(token)) return;
-                  setMessageError(!ok);
-                  setMessage(
-                    ok
-                      ? "Added to your local demo cart."
-                      : "Not added. Check the quantity limit or storage message.",
-                  );
-                })
-                .catch(() => {
-                  if (gate.current.permits(token)) {
-                    setMessageError(true);
-                    setMessage(
-                      "Not added. Check the storage message and retry.",
-                    );
-                  }
-                })
-                .finally(() => {
-                  submitting.current = false;
-                  if (mounted.current) setBusy(false);
-                });
-            }}
-          />
-          <Button
-            icon="camera"
-            label="Try on with my saved photo"
-            disabled={!product.image}
-            onPress={() => navigate({ name: "try-on", productId: product.id, brandId: product.brandId })}
-          />
-          <Button
-            secondary
-            icon="user"
-            label="Prepare a try-on photo"
-            onPress={() => navigate({ name: "prepare", productId: product.id, brandId: product.brandId })}
-          />
-          <Status message={message} error={messageError} />
-          <Button
-            secondary
-            label="View cart"
-            onPress={() => navigate({ name: "cart", brandId: product.brandId })}
-          />
-        </Card>
+        <View style={{ borderRadius: 24, overflow: "hidden", backgroundColor: palette.tint }}>
+  <Photo key={product.image} uri={product.image} label={product.name}
+    height={Math.min(620, Math.max(360, window.width * 1.35))} />
+  <Pressable accessibilityRole="button" accessibilityLabel="Check this store catalogue" disabled={!product.image}
+    onPress={() => navigate({ name: "photos", productId: product.id, brandId: product.brandId })}
+    style={{ position: "absolute", right: 12, bottom: 12, minHeight: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: palette.surface, flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <Icon name="image" size={16} color={palette.accent} />
+    <Text style={{ color: palette.accent, fontSize: 12, fontWeight: "700" }}>Store catalogue</Text>
+  </Pressable>
+</View>
+
+<View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingTop: 6 }}>
+  <View style={{ flex: 1, gap: 2 }}>
+    <Text accessibilityRole="header" style={{ color: palette.text, fontSize: 22, lineHeight: 28, fontWeight: "700" }}>{product.name}</Text>
+    <Text style={{ color: palette.muted, fontSize: 13 }}>{product.category} · Demo piece</Text>
+  </View>
+  <Text style={{ color: palette.text, fontSize: 20, lineHeight: 28, fontWeight: "800" }}>
+    {v ? money(v.amount, v.currency) : ""}
+  </Text>
+</View>
+
+<Text style={{ color: palette.muted, fontSize: 12, fontWeight: "600" }}>Choose a size</Text>
+<View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+  {product.variants.map(item => {
+    const selected = item.key === v?.key;
+    return (
+      <Pressable key={item.key} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+        onPress={() => setVariantKey(item.key)}
+        style={{ minWidth: 48, minHeight: 44, paddingHorizontal: 14, borderRadius: 12, borderWidth: selected ? 2 : 1, borderColor: selected ? palette.accent : palette.line, backgroundColor: selected ? palette.tint : palette.surface, alignItems: "center", justifyContent: "center", opacity: item.available ? 1 : .4 }}>
+        <Text style={{ color: selected ? palette.accent : palette.text, fontSize: 13, fontWeight: "700" }}>
+          {Object.values(item.options).join(" / ") || item.title}
+        </Text>
+      </Pressable>
+    );
+  })}
+</View>
+
+{/* 1. Main action */}
+<Pressable accessibilityRole="button" disabled={!product.image}
+  onPress={() => navigate({ name: "try-on", productId: product.id, brandId: product.brandId })}
+  style={{ height: 56, borderRadius: 28, backgroundColor: palette.accent, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, opacity: product.image ? 1 : .5 }}>
+  <Icon name="camera" size={20} color={palette.onAccent} />
+  <Text style={{ color: palette.onAccent, fontSize: 16, fontWeight: "800" }}>Try it on</Text>
+</Pressable>
+
+{/* 2. Second action */}
+<Pressable accessibilityRole="button" disabled={!v?.available || busy} onPress={addToCart}
+  style={{ height: 48, borderRadius: 24, borderWidth: 1.5, borderColor: palette.accent, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, opacity: !v?.available || busy ? .5 : 1 }}>
+  <Icon name="shopping-bag" size={17} color={palette.accent} />
+  <Text style={{ color: palette.accent, fontSize: 14, fontWeight: "700" }}>
+    {busy ? "Adding…" : v && !v.available ? "Unavailable" : "Add to cart"}
+  </Text>
+</Pressable>
+<Status message={message} error={messageError} />
+
+{/* 3. Small links */}
+<View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+  {([
+    { label: "Add my photo", route: "prepare" },
+    { label: "View cart →", route: "cart" },
+  ] as const).map(link => (
+    <Pressable key={link.route} accessibilityRole="button"
+      onPress={() => navigate({ name: link.route, productId: product.id, brandId: product.brandId })}
+      style={{ minHeight: 44, justifyContent: "center" }}>
+      <Text style={{ color: palette.accent, fontSize: 13, fontWeight: "700" }}>{link.label}</Text>
+    </Pressable>
+  ))}
+</View>
         {!!product.description && (
           <Card>
             <Heading>About this piece</Heading>
@@ -537,8 +751,8 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
         )}
         {scoped.some((piece) => piece.id !== product.id) && <View style={{ gap: 16, paddingVertical: 16 }}>
           <ShoppingHeader eyebrow="KEEP EXPLORING" title="Another point of view." description="More pieces from this demo collection." />
-          <ProductGrid products={scoped.filter((piece) => piece.id !== product.id).slice(0, 4)} onTryOn={(piece) => navigate({ name: "try-on", productId: piece.id, brandId: piece.brandId })} onView={(piece) => navigate({ name: "product", productId: piece.id, brandId: piece.brandId })} />
-        </View>}
+<CatalogueGrid products={scoped.filter((piece) => piece.id !== product.id).slice(0, 4)} navigate={navigate} />
+          </View>}
         <ShoppingNotice title="A fictional demo collection">
           This is a product photo, not a try-on result. Availability is
           fictional and demo orders stay on this device.
@@ -546,74 +760,96 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
       </>
     );
   }
-  if (route.name === "cart") {
-    const lines = a.commerce.cart.filter(
-      (l) => !route.brandId || l.brandId === route.brandId,
-    );
-    const groups = [...new Set(lines.map((l) => l.brandId || "legacy"))];
-    const count = lines.reduce((n, line) => n + line.quantity, 0);
-    return (
-      <>
-        {bagOrdersSwitch()}
-        <ShoppingHeader compact
-          eyebrow="Your local selection"
-          title="Your bag"
-          description={`${count} ${count === 1 ? "piece" : "pieces"} · Each store has its own basket and checkout.`}
-        />
-        {!lines.length && (
-          <ShoppingEmpty compact
-            title="Your bag is waiting"
-            description="Find a piece you love and add your preferred variant."
-            action="Discover pieces"
-            onPress={() =>
-              navigate({
-                name: route.brandId ? "brand" : "home",
-                brandId: route.brandId,
-              })
-            }
-          />
-        )}
-        {groups.map((id) => {
-          const group = lines.filter((l) => (l.brandId || "legacy") === id);
-          return (
-            <View key={id} style={{ gap: 6, marginTop: 2 }}>
-              <Text accessibilityRole="header" style={{ color: palette.text, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{group[0].brandName || "Unavailable store"}</Text>
-              {group.map((l, i) => cartLine(l, i))}
-              <ShoppingCard>
-                <Badge>Known catalogue subtotal</Badge>
-                {prices(group)}
-                <Button
-                  label={isLiveStore(id) ? "Review basket" : "Review demo checkout"}
-                  disabled={!checkoutReady(group, a.products)}
-                  onPress={() => navigate({ name: "checkout", brandId: id })}
-                />
-                {!checkoutReady(group, a.products) && (
-                  <Body>
-                    Checkout requires every variant available in a single
-                    currency. Re-enable or retry its store, or remove
-                    unavailable items yourself.
-                  </Body>
-                )}
-              </ShoppingCard>
-            </View>
-          );
-        })}
+if (route.name === "cart") {
+  const lines = a.commerce.cart.filter(
+    (l) => !route.brandId || l.brandId === route.brandId,
+  );
+  const groups = [...new Set(lines.map((l) => l.brandId || "legacy"))];
+  const count = lines.reduce((n, line) => n + line.quantity, 0);
+  return (
+    <>
+      {bagOrdersSwitch()}
+      <View style={{ gap: 4, paddingTop: 8 }}>
+        <Title>Your bag</Title>
         <Body>
-          Each merchant sets payment methods, delivery options and final charges at checkout.
+          {count} {count === 1 ? "piece" : "pieces"}. Each store has its own checkout.
         </Body>
-      </>
-    );
-  }
+      </View>
+
+      {!lines.length && (
+        <ShoppingEmpty
+          compact
+          title="Your bag is empty"
+          description="Find a piece you love and add it here."
+          action="Discover pieces"
+          onPress={() =>
+            navigate({
+              name: route.brandId ? "brand" : "home",
+              brandId: route.brandId,
+            })
+          }
+        />
+      )}
+
+      {groups.map((id) => {
+        const group = lines.filter((l) => (l.brandId || "legacy") === id);
+        const ready = checkoutReady(group, a.products);
+        return (
+          <Card key={id}>
+            <Heading>{group[0].brandName || "Unavailable store"}</Heading>
+            {group.map((l, i) => cartLine(l, i))}
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Body>Subtotal</Body>
+              {prices(group)}
+            </View>
+            {!ready && (
+              <Body>
+                Checkout needs every item available in one currency. Remove
+                unavailable items or retry the store.
+              </Body>
+            )}
+            <Button
+              label={isLiveStore(id) ? "Review basket" : "Review demo checkout"}
+              disabled={!ready}
+              onPress={() => navigate({ name: "checkout", brandId: id })}
+            />
+          </Card>
+        );
+      })}
+
+      {!!lines.length && (
+        <Body>
+          Merchants set payment methods, delivery and final charges at checkout.
+        </Body>
+      )}
+    </>
+  );
+}
   if (route.name === "checkout") {
     const lines = a.commerce.cart.filter((l) => l.brandId === route.brandId);
     const ready = checkoutReady(lines, a.products);
+    const live = isLiveStore(route.brandId);
     async function complete() {
       if (!ready || submitting.current || !route.brandId) return;
-      if(isLiveStore(route.brandId)){
-        submitting.current=true;setBusy(true);setMessage("");
-        try {await Linking.openURL(await storeCheckout(apiFetch,route.brandId,lines));}
-        catch {setMessageError(true);setMessage("Couldn’t open checkout. Your basket is saved.");}
-        finally {submitting.current=false;setBusy(false);}
+      if (live) {
+        submitting.current = true;
+        setBusy(true);
+        setMessage("");
+        try {
+          await Linking.openURL(await storeCheckout(apiFetch, route.brandId, lines));
+        } catch {
+          setMessageError(true);
+          setMessage("Couldn’t open checkout. Your basket is saved.");
+        } finally {
+          submitting.current = false;
+          setBusy(false);
+        }
         return;
       }
       const token = gate.current.capture();
@@ -631,12 +867,9 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
           date: new Date().toISOString(),
         });
         if (!gate.current.permits(token)) return;
-        if (ok)
-          navigate({ name: "order", orderId: id, brandId: route.brandId });
+        if (ok) navigate({ name: "order", orderId: id, brandId: route.brandId });
         else
-          setMessage(
-            "Order could not be recorded. Check the storage message and retry.",
-          );
+          setMessage("Order could not be recorded. Check the storage message and retry.");
       } catch {
         if (gate.current.permits(token))
           setMessage("Order could not be recorded. Your cart is retained.");
@@ -645,50 +878,77 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
         if (mounted.current) setBusy(false);
       }
     }
+    const count = lines.reduce((n, l) => n + l.quantity, 0);
     return (
       <>
-        <ShoppingHeader compact
-          eyebrow={isLiveStore(route.brandId) ? "Store checkout" : "Local demo checkout"}
-          title="Review your selection"
-          description={lines[0]?.brandName || "Your store selection"}
-        />
+        <View style={{ gap: 4, paddingTop: 8 }}>
+          <Title>{live ? "Store checkout" : "Review your order"}</Title>
+          <Body>
+            {lines[0]?.brandName || "Your store"} · {count}{" "}
+            {count === 1 ? "piece" : "pieces"}
+          </Body>
+        </View>
+
         {lines.length ? (
-          lines.map((l, i) => cartLine(l, i, false))
+          <Card>
+            {lines.map((l, i) => cartLine(l, i, false))}
+          </Card>
         ) : (
-          <ShoppingEmpty compact
-            title="No items to review"
-            description="Your selection may have changed. Return to your cart to continue."
+          <ShoppingEmpty
+            compact
+            title="Nothing to review"
+            description="Your selection may have changed. Return to your bag to continue."
           />
         )}
-        <ShoppingCard>
-          <Badge>{isLiveStore(route.brandId) ? "Basket subtotal" : "Demo order total"}</Badge>
-          {prices(lines)}
-          {isLiveStore(route.brandId) ? <Body>Your merchant calculates delivery and collects payment securely on Shopify.</Body> : <ShoppingNotice compact title="No payment will be taken">
-            Creates a record only on this device. No request is sent to Shopify
-            or Mock Shop and no stock is reserved.
-          </ShoppingNotice>}
+
+        <Card>
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <Body>{live ? "Basket subtotal" : "Order total"}</Body>
+            {prices(lines)}
+          </View>
+
+          <Body>
+            {live
+              ? "Your merchant calculates delivery and collects payment securely on Shopify."
+              : "Creates a record on this device only. No payment is taken, and no request is sent to a merchant."}
+          </Body>
+
           {!ready && (
             <Body>
-              Checkout unavailable. All variants must be available from this
-              store in one currency.
+              Checkout needs every item available from this store in one
+              currency. Return to your bag to fix it.
             </Body>
           )}
+
+          <Status message={message} error={messageError} />
+
           <Button
-            label={isLiveStore(route.brandId) ? "Continue to store checkout" : busy ? "Recording…" : "Place demo order"}
+            label={
+              live
+                ? "Continue to store checkout"
+                : busy
+                  ? "Recording…"
+                  : "Place demo order"
+            }
             busy={busy}
             disabled={!ready || busy}
             onPress={() => {
               void complete();
             }}
           />
-          <Status message={message} error={messageError} />
           <Button
             secondary
-            label="Return to cart"
+            label="Return to bag"
             disabled={busy}
             onPress={() => navigate({ name: "cart", brandId: route.brandId })}
           />
-        </ShoppingCard>
+        </Card>
       </>
     );
   }
@@ -698,132 +958,194 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
     if (route.name === "order")
       return (
         <>
-          <ShoppingHeader compact
-            eyebrow="Your local record"
-            title={order ? "Demo order recorded" : "Order not found"}
-            description="No payment, merchant order, shipment or tracking."
-          />
+          <View style={{ gap: 4, paddingTop: 8 }}>
+            <Title>{order ? "Order recorded" : "Order not found"}</Title>
+            <Body>
+              {order
+                ? "A demo record on this device. No payment, merchant order, shipment or tracking."
+                : "It may not be stored on this device."}
+            </Body>
+          </View>
+
           {!order && (
-            <ShoppingEmpty compact
+            <ShoppingEmpty
+              compact
               title="This record is unavailable"
-              description="It may not be stored on this device. Your other local demo orders are still available below."
+              description="Your other local demo orders are still available below."
             />
           )}
+
           {order && (
             <>
-              <ShoppingCard>
-                <Heading>{order.brandName || order.brandId}</Heading>
+              <Card>
                 <Body>
-                  {order.id}
-                  {"\n"}
-                  {new Date(order.date).toLocaleString()}
-                  {"\n"}
-                  {order.legacy ? "Preserved historical snapshot · " : ""}
+                  {order.legacy ? "Earlier demo snapshot" : "Demo order"} ·{" "}
                   {order.status}
                 </Body>
-              </ShoppingCard>
-              {order.lines.map((l, i) => (
-                <ShoppingCard key={i}>
-                  <ShoppingLine compact
-                    image={!order.legacy ? l.image : undefined}
-                    name={l.name}
+                <Heading>{order.brandName || order.brandId}</Heading>
+                <Body>{new Date(order.date).toLocaleString()}</Body>
+                <Body>Order {order.id}</Body>
+              </Card>
+
+              <Card>
+                {order.lines.map((l, i) => (
+                  <View
+                    key={i}
+                    style={{
+                      flexDirection: "row",
+                      gap: 12,
+                      alignItems: "center",
+                      paddingVertical: 12,
+                      borderBottomWidth: i < order.lines.length - 1 ? 1 : 0,
+                      borderBottomColor: palette.line,
+                    }}
                   >
-                    <Body>
-                      {l.size} · {l.quantity} {l.quantity === 1 ? "piece" : "pieces"}
-                      {l.color ? ` · ${l.color}` : ""}
-                    </Body>
-                    <Body>{money(l.price * l.quantity, l.currency)}</Body>
-                  </ShoppingLine>
-                </ShoppingCard>
-              ))}
-              <ShoppingCard>
-                <Badge>Recorded total</Badge>
-                {totals(order.lines).map((t) => (
-                  <Heading key={t.currency}>
-                    {money(t.amount, t.currency)}
-                  </Heading>
+                    <View
+                      style={{
+                        width: 56,
+                        height: 70,
+                        borderRadius: 12,
+                        overflow: "hidden",
+                        backgroundColor: palette.tint,
+                      }}
+                    >
+                      {!order.legacy && !!l.image && (
+                        <Image
+                          source={{ uri: l.image }}
+                          accessibilityLabel={l.name}
+                          resizeMode="cover"
+                          style={{ width: "100%", height: "100%" }}
+                        />
+                      )}
+                    </View>
+
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Text
+                        numberOfLines={2}
+                        style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}
+                      >
+                        {l.name}
+                      </Text>
+                      <Text style={{ color: palette.muted, fontSize: 12 }}>
+                        {l.size} · {l.quantity}{" "}
+                        {l.quantity === 1 ? "piece" : "pieces"}
+                        {l.color ? ` · ${l.color}` : ""}
+                      </Text>
+                    </View>
+
+                    <Text style={{ color: palette.text, fontSize: 14, fontWeight: "600" }}>
+                      {money(l.price * l.quantity, l.currency)}
+                    </Text>
+                  </View>
                 ))}
-              </ShoppingCard>
+              </Card>
+
+              <Card>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                  }}
+                >
+                  <Body>Recorded total</Body>
+                  {totals(order.lines).map((t) => (
+                    <Heading key={t.currency}>{money(t.amount, t.currency)}</Heading>
+                  ))}
+                </View>
+              </Card>
             </>
           )}
+
           <Button
+            secondary
             label="View demo orders"
             onPress={() => navigate({ name: "orders", brandId: route.brandId })}
           />
         </>
       );
-    return (
-      <>
-        {bagOrdersSwitch()}
-        <ShoppingHeader compact
-          eyebrow="Your records"
-          title="Demo orders"
-          description={route.brandId ? "Your store’s records on this device. Switch to All stores for your full history. No real purchases." : "All-store history on this device, including disabled stores. No real purchases."}
+const visibleOrders = orders.filter(
+  (o) => filter === "All" || o.brandId === filter,
+);
+return (
+  <>
+    {bagOrdersSwitch()}
+    <View style={{ gap: 4, paddingTop: 8 }}>
+      <Title>Your orders</Title>
+      <Body>
+        Demo orders saved on this device. No real purchases.
+      </Body>
+    </View>
+
+    {orders.length > 1 && (
+      <CatalogueChoices
+        label="Filter by store"
+        value={filter}
+        onChange={setFilter}
+        options={[
+          { label: "All stores", value: "All" },
+          ...[
+            ...new Set([
+              ...(route.brandId ? [route.brandId] : []),
+              ...orders.map((o) => o.brandId),
+            ]),
+          ].map((id) => ({
+            value: id,
+            label:
+              orders.find((o) => o.brandId === id)?.brandName ||
+              a.brands.find((item) => item.id === id)?.name ||
+              id,
+          })),
+        ]}
+      />
+    )}
+
+    {visibleOrders.map((o) => (
+      <Card key={o.id}>
+        <Body>
+          {o.legacy ? "Earlier demo" : "Demo order"} ·{" "}
+          {new Date(o.date).toLocaleDateString()}
+        </Body>
+        <Heading>{o.brandName || o.brandId}</Heading>
+        <Body>
+          {o.lines.reduce((n, l) => n + l.quantity, 0)} pieces
+        </Body>
+        {totals(o.lines).map((t) => (
+          <Heading key={t.currency}>{money(t.amount, t.currency)}</Heading>
+        ))}
+        <Button
+          secondary
+          label="View order"
+          onPress={() =>
+            navigate({ name: "order", orderId: o.id, brandId: route.brandId })
+          }
         />
-        <CatalogueChoices
-          showLabel
-          label="Filter by store"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { label: "All stores", value: "All" },
-            ...[...new Set([...(route.brandId ? [route.brandId] : []), ...orders.map((o) => o.brandId)])].map((id) => ({
-              value: id,
-              label: orders.find((o) => o.brandId === id)?.brandName || a.brands.find(item => item.id === id)?.name || id,
-            })),
-          ]}
-        />
-        {orders
-          .filter((o) => filter === "All" || o.brandId === filter)
-          .map((o) => (
-            <ShoppingCard key={o.id}>
-              <Badge>
-                {o.legacy ? "Preserved earlier demo" : "Your demo order"}
-              </Badge>
-              <Heading>{o.brandName || o.brandId}</Heading>
-              <Body>
-                {new Date(o.date).toLocaleString()} ·{" "}
-                {o.lines.reduce((n, l) => n + l.quantity, 0)} pieces
-              </Body>
-              {totals(o.lines).map((t) => (
-                <Body key={t.currency}>{money(t.amount, t.currency)}</Body>
-              ))}
-              <Button
-                label="View order"
-                onPress={() =>
-                  navigate({
-                    name: "order",
-                    orderId: o.id,
-                    brandId: route.brandId,
-                  })
-                }
-              />
-            </ShoppingCard>
-          ))}
-        {!orders.filter((o) => filter === "All" || o.brandId === filter)
-          .length && (
-          <ShoppingEmpty compact
-            title={
-              orders.length ? "No orders for this store" : "No demo orders yet"
-            }
-            description="Your recorded demo checkouts will appear here."
-            action="Discover pieces"
-            onPress={() =>
-              navigate({
-                name: route.brandId ? "brand" : "home",
-                brandId: route.brandId,
-              })
-            }
-          />
-        )}
-        {a.commerce.legacySamples.length > 0 && (
-          <Body>
-            {a.commerce.legacySamples.length} earlier seeded examples are
-            retained in the backup archive and excluded here.
-          </Body>
-        )}
-      </>
-    );
+      </Card>
+    ))}
+
+    {!visibleOrders.length && (
+      <ShoppingEmpty
+        compact
+        title={orders.length ? "No orders for this store" : "No orders yet"}
+        description="Your recorded demo checkouts will appear here."
+        action="Discover pieces"
+        onPress={() =>
+          navigate({
+            name: route.brandId ? "brand" : "home",
+            brandId: route.brandId,
+          })
+        }
+      />
+    )}
+
+    {a.commerce.legacySamples.length > 0 && (
+      <Body>
+        {a.commerce.legacySamples.length} earlier seeded examples are kept in
+        the backup archive and not shown here.
+      </Body>
+    )}
+  </>
+);
   }
   if (route.name === "brand" && !brand && !a.catalogueLoading) {
     return (
@@ -860,6 +1182,7 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
       return (av?.currency || "ZZZ").localeCompare(bv?.currency || "ZZZ") || (av?.amount ?? Infinity) - (bv?.amount ?? Infinity);
     });
   }
+
   const catalogueTitle = brand?.name || (query ? "Search results" : category !== "All" ? category : priceCap ? `Picks up to ${money(priceCap.amount, priceCap.currency)}` : mood === "all" ? "Explore all styles" : `${moods.find(item => item.id === mood)?.label}`);
   const catalogueDescription = `${list.length} demo ${list.length === 1 ? "piece" : "pieces"}${query ? ` matching “${query}”` : " to discover"}${currencyFilter ? ` · ${currencyFilter}` : ""}.`;
   const hasFilters = !!(query || category !== "All" || store || sort !== "featured" || mood !== "all" || priceCap || currencyFilter);
@@ -874,7 +1197,7 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
     priceCap ? `Up to ${money(priceCap.amount, priceCap.currency)}` : "",
   ].filter(Boolean);
   const activeOptions = activeSummary.length;
-  const currencies = [...new Set(scoped.flatMap(p => p.variants.map(v => v.currency)))].sort();
+  // const currencies = [...new Set(scoped.flatMap(p => p.variants.map(v => v.currency)))].sort();
   function clearFilters() {
     setQuery(""); setMood("all"); setPriceCap(null); setCurrencyFilter(""); setCategory("All"); setStore(""); setSort("featured");
   }
@@ -888,11 +1211,14 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
             onPress={() => { setBrowseOnly(false); clearFilters(); setShowFilters(false); setShowSearch(false); scrollTo?.(0); }}
             style={({ pressed }) => ({ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center", opacity: pressed ? .65 : 1 })}
           ><Icon name="arrow-left" size={18} color={palette.accent} /></Pressable>}
-          <Text testID="catalogue-title" accessibilityRole="header" style={{ flex: 1, minWidth: 0, color: palette.text, fontSize: 16, lineHeight: 22, fontWeight: "700" }}>{catalogueTitle}</Text>
-          <View accessibilityLabel={catalogueDescription} accessible style={{ flexShrink: 1, alignItems: "flex-end", gap: 0 }}>
-            <Text testID="catalogue-count" style={{ color: palette.text, fontSize: 12, lineHeight: 17, fontWeight: "600", textAlign: "right" }}>{list.length} {list.length === 1 ? "piece" : "pieces"}</Text>
-            <Text style={{ color: palette.muted, fontSize: 11, lineHeight: 16, textAlign: "right" }}>Demo{currencyFilter ? ` · ${currencyFilter}` : ""}</Text>
-          </View>
+
+          <View style={{ flex: 1, minWidth: 0 }}>
+  <Text testID="catalogue-title" accessibilityRole="header" numberOfLines={1}
+    style={{ color: palette.text, fontSize: 18, lineHeight: 28, fontWeight: "700" }}>{catalogueTitle}</Text>
+  <Text testID="catalogue-count" style={{ color: palette.muted, fontSize: 12, lineHeight: 17 }}>
+    {list.length} {list.length === 1 ? "piece" : "pieces"} · Demo{currencyFilter ? ` · ${currencyFilter}` : ""}
+  </Text>
+</View>
           <Pressable
             testID="catalogue-search-toggle"
             accessibilityRole="button"
@@ -912,11 +1238,11 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
               autoFocus
               value={query}
               onChangeText={setQuery}
-              placeholder="Search styles, stores…"
+              placeholder="Search styles…"
               autoCapitalize="none"
               autoCorrect={false}
               returnKeyType="search"
-              style={{ minHeight: 48, fontSize: 13, lineHeight: 18, paddingVertical: 5 }}
+              style={{ minHeight: 45, fontSize: 13, lineHeight: 18, paddingVertical: 5 }}
             />
           </View>
           {!!query && <Pressable
@@ -926,77 +1252,55 @@ function useShoppingContent({ route, navigate, back, scrollTo }: Props & { scrol
             style={({ pressed }) => ({ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center", opacity: pressed ? .65 : 1 })}
           ><Icon name="x" size={18} color={palette.accent} /></Pressable>}
         </View>}
-        <View testID="catalogue-category-filter-row" style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View testID="catalogue-category-filter-row" style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingTop: 6, paddingBottom: 4 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <CatalogueChoices
-              label="Category"
-              value={category}
-              onChange={setCategory}
-              options={["All", ...new Set(scoped.map(p => p.category).filter(Boolean))].map(c => ({ value: c, label: c }))}
-            />
+          <ScrollView horizontal testID="catalogue-category-rail" accessibilityLabel="Category"
+            showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+            style={{ minWidth: 0, flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
+            {[{ key: "All", label: "Shop all", image: "" },
+              ...categories.map(g => ({ key: g.category, label: g.category, image: g.image }))].map(item => {
+              const selected = category === item.key;
+              return (
+                <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.label}
+                  accessibilityState={{ selected }} onPress={() => setCategory(item.key)}
+                  style={{ width: 80, alignItems: "center", gap: 6 }}>
+                  <View style={{ width: 64, height: 64, borderRadius: 32, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: item.key === "All" ? palette.accent : palette.surface, borderWidth: selected ? 3 : 1, borderColor: selected ? palette.accent : palette.line }}>
+                    {item.image
+                      ? <Photo embedded uri={item.image} label={item.label} height={64} allowRetry={false} />
+                      : <Icon name="grid" size={24} color={item.key === "All" ? palette.onAccent : palette.accent} />}
+                  </View>
+                  <Text numberOfLines={2} style={{ color: selected ? palette.accent : palette.text, fontSize: 10, lineHeight: 14, fontWeight: selected ? "700" : "500", textAlign: "center" }}>{item.label}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Filters & sort"
-            accessibilityHint="Show or hide store, sort and currency choices."
-            accessibilityState={{ expanded: showFilters }}
-            accessibilityValue={{ text: activeOptions ? `${activeOptions} active` : "No active filters" }}
-            onPress={() => setShowFilters(value => !value)}
-            style={({ pressed }) => ({ minHeight: 48, minWidth: 48, paddingVertical: 4, alignItems: "center", justifyContent: "center", opacity: pressed ? .65 : 1 })}
-          >
-            <View style={{ minHeight: 30, minWidth: 38, borderRadius: 24, borderWidth: 1, borderColor: showFilters || activeOptions ? palette.accent : palette.line, backgroundColor: showFilters || activeOptions ? palette.tint : palette.surface, alignItems: "center", justifyContent: "center" }}>
-              <Icon name="sliders" size={17} color={palette.accent} />
-              {!!activeOptions && <View accessible={false} style={{ position: "absolute", top: 4, right: 4, width: 5, height: 5, borderRadius: 3, backgroundColor: palette.accent }} />}
-            </View>
-          </Pressable>
+
         </View>
-        {hasFilters && <View testID="catalogue-active-filters" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text accessibilityLiveRegion="polite" style={{ flex: 1, minWidth: 0, color: palette.muted, fontSize: 12, lineHeight: 18 }}>{activeSummary.join(" · ")}</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Clear filters"
-            accessibilityHint="Reset search, category, store, sort, mood, currency and price range."
-            onPress={clearFilters}
-            style={({ pressed }) => ({ minWidth: 48, minHeight: 48, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", opacity: pressed ? .65 : 1 })}
-          ><Text style={{ color: palette.accent, fontSize: 12, lineHeight: 18, fontWeight: "600" }}>Clear</Text></Pressable>
-        </View>}
-        {showFilters && <View testID="catalogue-filter-options" style={{ paddingTop: 4, borderTopWidth: 1, borderColor: palette.line, gap: 2 }}>
-          {!route.brandId && <CatalogueChoices
-            showLabel
-            label="Store"
-            value={store}
-            onChange={setStore}
-            options={[{ label: "All onboarded stores", value: "" }, ...a.brands.map(b => ({ value: b.id, label: b.name }))]}
-          />}
-          <CatalogueChoices
-            showLabel
-            label="Sort products"
-            value={sort}
-            onChange={setSort}
-            options={[
-              { value: "featured", label: "Catalogue order" },
-              { value: "name", label: "Name A–Z" },
-              { value: "price", label: "Price ↑ · by currency" },
-              ...(scoped.some(p => p.createdAt) ? [{ value: "newest", label: "Newest" }] : []),
-            ]}
-          />
-          <CatalogueChoices
-            showLabel
-            label="Currency"
-            value={currencyFilter}
-            onChange={value => { setCurrencyFilter(value); if (priceCap && value !== priceCap.currency) setPriceCap(null); }}
-            options={[{ label: "All currencies", value: "" }, ...currencies.map(value => ({ label: value, value }))]}
-          />
-          {priceCap && <Pressable accessibilityRole="button" accessibilityLabel="Remove price limit" onPress={() => setPriceCap(null)} style={({ pressed }) => ({ minHeight: 48, minWidth: 48, justifyContent: "center", opacity: pressed ? .65 : 1 })}><Text style={{ color: palette.accent, fontSize: 12, lineHeight: 18 }}>Remove limit of {money(priceCap.amount, priceCap.currency)}</Text></Pressable>}
-        </View>}
+      
+        <FilterModal
+          visible={showFilters}
+          brandId={route.brandId}
+          initial={{ category, store, sort, currency: currencyFilter }}
+          onClose={() => setShowFilters(false)}
+          onApply={next => {
+            setCategory(next.category || "All");
+            setStore(next.store || "");
+            setSort(next.sort || "featured");
+            setCurrencyFilter(next.currency || "");
+            if (priceCap && next.currency !== priceCap.currency) setPriceCap(null);
+          }}
+        />
       </View>
-      <ProductGrid
-        products={list}
-        onTryOn={(p) => navigate({ name: "try-on", productId: p.id, brandId: p.brandId })}
-        onView={(p) =>
-          navigate({ name: "product", productId: p.id, brandId: p.brandId })
-        }
-      />
+{/* <CatalogueGrid products={list} navigate={navigate} /> */}
+<CatalogueGrid products={list.slice(0, visibleCount)} navigate={navigate} />
+{list.length > visibleCount && (
+  <Button
+    secondary
+    label="Show more"
+    onPress={() => setVisibleCount((n) => n + 24)}
+  />
+)}
       {!list.length && !a.catalogueLoading && (
         <ShoppingEmpty
           title={a.registrations.some((s) => s.enabled) ? "No matching pieces" : "Your centre starts here"}
@@ -1085,13 +1389,17 @@ function CatalogueViewer({ route, navigate, back }: Props) {
             gap: 12,
           }}
         >
-          <Button
-            secondary
-            icon="x"
-            label="Close"
-            accessibilityLabel="Close catalogue photos"
-            onPress={close}
-          />
+<Pressable
+  accessibilityRole="button"
+  accessibilityLabel="Close catalogue photos"
+  onPress={close}
+  style={({ pressed }) => ({
+    width: 48, height: 48, borderRadius: 24,
+    alignItems: "center", justifyContent: "center", opacity: pressed ? 0.65 : 1,
+  })}
+>
+  <Icon name="x" size={20} color={palette.muted} />
+</Pressable>
           <Text
             accessibilityLiveRegion="polite"
             style={{
@@ -1146,38 +1454,30 @@ function CatalogueViewer({ route, navigate, back }: Props) {
                 animated: false,
               })
             }
-            renderItem={({ item }) => (
-              <View
-                style={{
-                  height,
-                  paddingVertical: 8,
-                  paddingLeft: Math.max(12, insets.left),
-                  paddingRight: Math.max(12, insets.right),
-                  justifyContent: "center",
-                }}
-              >
-                <Photo
-                  key={item.image}
-                  uri={item.image}
-                  label={item.name}
-                  height={Math.max(1, height - 16)}
-                  contain
-                />
-              </View>
-            )}
+renderItem={({ item }) => (
+  <View style={{ width: window.width, height, overflow: "hidden" }}>
+    <Image
+      source={{ uri: item.image }}
+      accessibilityLabel={item.name}
+      resizeMode="cover"
+      fadeDuration={0}
+      style={{ width: "100%", height: "100%" }}
+    />
+  </View>
+)}
           />
         </View>
       )}
       {!photos.length && (
         <ScrollView
-          style={{ flex: 1 }}
+          style={{ height: 230 + insets.bottom, flexGrow: 0, flexShrink: 0 }}
           contentContainerStyle={{
             flexGrow: 1,
             justifyContent: "center",
             paddingTop: 24,
             paddingLeft: Math.max(24, insets.left),
             paddingRight: Math.max(24, insets.right),
-            paddingBottom: insets.bottom + 24,
+            paddingBottom: insets.bottom + 18,
             gap: 16,
           }}
         >
@@ -1211,7 +1511,7 @@ function CatalogueViewer({ route, navigate, back }: Props) {
             borderTopColor: palette.line,
           }}
           contentContainerStyle={{
-            padding: 16,
+            padding: 12,
             paddingLeft: Math.max(16, insets.left),
             paddingRight: Math.max(16, insets.right),
             paddingBottom: insets.bottom + 12,
@@ -1222,25 +1522,7 @@ function CatalogueViewer({ route, navigate, back }: Props) {
             <Heading>{selected.name}</Heading>
             <Body>{selected.brandName}</Body>
           </View>
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <Button
-              secondary
-              icon="arrow-up"
-              label="Previous"
-              accessibilityLabel="Previous catalogue photo"
-              style={{ flex: 1 }}
-              disabled={index === 0}
-              onPress={() => move(index - 1)}
-            />
-            <Button
-              icon="arrow-down"
-              label="Next"
-              accessibilityLabel="Next catalogue photo"
-              style={{ flex: 1 }}
-              disabled={index >= photos.length - 1}
-              onPress={() => move(index + 1)}
-            />
-          </View>
+
           <Body>
             Catalogue photo · Not a try-on result. Swipe up or down to explore.
           </Body>

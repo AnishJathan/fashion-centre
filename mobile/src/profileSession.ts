@@ -112,3 +112,16 @@ export function sessionResultPath(jobId: string): string {
 export function profileGridColumns(width: number, fontScale = 1) {
   return width < 320 || fontScale >= 1.4 ? 1 : width >= 600 ? 3 : 2;
 }
+
+let startCheck: Promise<{ account: ProfileAccount; ticket: AccountTicket } | null> | null = null;
+
+/** One account check per app launch. Reuse it for the first screen. */
+export function startProfileCheck(read: () => Promise<AccountResponse>, active: () => boolean) {
+  startCheck ??= verifyProfileAccount(read, active).catch(() => null);
+  return startCheck;
+}
+
+/** Call after sign-in or sign-out so the next check goes to the server. */
+export function resetProfileCheck() {
+  startCheck = null;
+}
