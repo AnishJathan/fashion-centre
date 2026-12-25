@@ -4,7 +4,7 @@ import { GoogleSignInButton } from "./GoogleSignInButton";
 import { defaultCountry, type PhoneCountry } from "./phoneCountries";
 import { browserSignIn } from "./core/browserSignIn";
 import { appleSignInAvailable } from "./core/providerSignIn";
-import { metrics } from "./design";
+import { displayFont, metrics } from "./design";
 import { phoneCoverAspect } from "./editorial";
 import { PhotoEditor } from "./photo/PhotoEditor";
 import { otpFieldMetrics } from "./photo/layout";
@@ -20,6 +20,8 @@ import {
   ScrollView,
   View,
   useWindowDimensions,
+  ActivityIndicator,
+
 } from "react-native";
 import * as FS from "expo-file-system/legacy";
 import { apiFetch, apiUrl } from "./core/api";
@@ -65,6 +67,7 @@ import {
   tryOnLimitMessage,
   validJobId,
 } from "./photo/jobs";
+import Svg, { Path } from "react-native-svg";
 const configuredUrl = (path: string) => {
   try {
     return apiUrl(path);
@@ -72,9 +75,52 @@ const configuredUrl = (path: string) => {
     return "";
   }
 };
+import { phoneCountries } from "./phoneCountries";
+function InlineCountryPicker({ country, onChange, disabled }: { country: PhoneCountry; onChange: (c: PhoneCountry) => void; disabled?: boolean }) {
+  const p = usePalette();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ zIndex: 10 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Country code ${country.dial}`}
+        accessibilityState={{ expanded: open, disabled: !!disabled }}
+        disabled={disabled}
+        onPress={() => setOpen(v => !v)}
+        style={{ minHeight: metrics.touch, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderRightWidth: 1, borderRightColor: p.line, opacity: disabled ? 0.6 : 1 }}
+      >
+        <Text style={{ color: p.text, fontSize: 15, fontWeight: "600" }}>{country.dial}</Text>
+        <Text style={{ color: p.muted, fontSize: 11 }}>{open ? "▲" : "▼"}</Text>
+      </Pressable>
+      {open && (
+        <View style={{ position: "absolute", top: "100%", left: 0, width: 240, marginTop: 6, zIndex: 20, elevation: 8, borderRadius: metrics.controlRadius, borderWidth: 1, borderColor: p.line, backgroundColor: p.surface, overflow: "hidden" }}>
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 240 }}>
+            {phoneCountries.map(item => {
+              const selected = item.dial === country.dial && item.name === country.name;
+              return (
+                <Pressable
+                  key={`${item.name}-${item.dial}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.name} ${item.dial}`}
+                  accessibilityState={{ selected }}
+                  onPress={() => { onChange(item); setOpen(false); }}
+                  style={{ minHeight: 44, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: selected ? p.tint : "transparent" }}
+                >
+                  <Text style={{ color: p.text, fontSize: 14 }}>{item.name}</Text>
+                  <Text style={{ color: p.muted, fontSize: 14 }}>{item.dial}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+    </View>
+  );
+}
+
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : "Something went wrong. Please try again.";
-  function Login({ simulation, browse, openMerchant, onPhotoSaved, studio = false }: { studio?: boolean; simulation: boolean; browse: () => void; openMerchant: () => void; onPhotoSaved?: () => void | Promise<void> }) {  const p = usePalette();
+  function Login({mode = "login", simulation, browse, openMerchant, onPhotoSaved, studio = false }: {mode?: "login" | "signup"; studio?: boolean; simulation: boolean; browse: () => void; openMerchant: () => void; onPhotoSaved?: () => void | Promise<void> }) {  const p = usePalette();
   const app = useApp();
   const { width, fontScale } = useWindowDimensions();
   const [codeFieldWidth, setCodeFieldWidth] = useState(0);
@@ -94,7 +140,10 @@ const errorText = (e: unknown) =>
     [resend, setResend] = useState(0),
     [now, setNow] = useState(Date.now()),
     [attempts, setAttempts] = useState(0);
-  const [photoVersion, setPhotoVersion] = useState(0),
+    const issue = phoneIssue(country, phone);
+    const [editingPhoto, setEditingPhoto] = useState(false);
+    const [photoVersion, setPhotoVersion] = useState(0);
+    const phoneValid = issue === null && phone.replace(/\D/g, "").length > 0,
     [photoError, setPhotoError] = useState(false);
   const [hasPhoto, setHasPhoto] = useState<boolean | undefined>(undefined);
   const active = useRef(true),
@@ -137,6 +186,18 @@ const errorText = (e: unknown) =>
       abort.current?.abort();
     };
   }, [simulation]);
+
+
+  function phoneIssue(country: PhoneCountry, raw: string): string | null {
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return null;
+  // Same rule as normalisePhone: +1 keeps the digits, other codes drop a leading trunk 0
+  const national = country.dial === "+1" ? digits : digits.replace(/^0/, "");
+  if (national.length !== country.digits) {
+    return `${country.name} numbers have ${country.digits} digits. You entered ${national.length}.`;
+  }
+  return null;
+}
   async function action(verify: boolean) {
     if (inflight.current) return;
     inflight.current = true;
@@ -209,7 +270,8 @@ const errorText = (e: unknown) =>
       if (verify) {
         setHasPhoto(data.hasPhoto);
         setCode("");
-
+        if (simulation) setStep("account");
+        else browse();
         if (data.hasPhoto) {
           await onPhotoSaved?.();
         } else {
@@ -250,7 +312,7 @@ const errorText = (e: unknown) =>
       app.clearStylePreferences();
       tryOnSession.clear();
       const verified = await verifyProfileAccount(() => apiFetch("/api/auth/me"), () => active.current);
-      if (!verified) throw Error("Couldn’t confirm your session. Please sign in again.");
+      if (!verified) throw new Error("Sign-in didn’t finish. Try again.");
       setPhotoError(false);
       setHasPhoto(verified.account.hasPhoto);
       setPhotoVersion(value => value + 1);
@@ -293,276 +355,195 @@ const errorText = (e: unknown) =>
       if (active.current) setBusy(false);
     }
   }
+  function SignInDivider({ label }: { label: string }) {
+  const p = usePalette();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <View style={{ flex: 1, height: 1, backgroundColor: p.line }} />
+      <Text style={{ color: p.muted, fontSize: 11, lineHeight: 16, fontWeight: "600", textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</Text>
+      <View style={{ flex: 1, height: 1, backgroundColor: p.line }} />
+    </View>
+  );
+}
   const remaining = Math.max(0, Math.ceil((expires - now) / 1000)),
     cooldown = Math.max(0, Math.ceil((resend - now) / 1000));
+    const signedIn = step === "account";
+    if (step === "account")
   return (
-    <Screen contentContainerStyle={{ maxWidth: 704, gap: 12 }}>
-      {step === "phone" && !simulation && (
-        <View style={{ height: Math.min(160, width * .30), borderRadius: metrics.cardRadius, overflow: "hidden" }}>
-          <Image source={require("../assets/editorial/field-wide.jpg")} accessible={false} resizeMode="cover"
-            style={{ width: "100%", aspectRatio: phoneCoverAspect }} />
-        </View>
-      )}
-      <View style={{ gap: 6, paddingTop: 4, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: p.line }}>
-        <Badge>
-          {simulation
-            ? "Offline demo"
-            : step === "account"
-              ? "Your Fashion Centre"
-              : "Welcome back"}
-        </Badge>
-        <Title>
-          {simulation
-            ? "Try signing in"
-            : step === "code"
-              ? "Check your WhatsApp"
-              : step === "account"
-                ? "Your account"
-                : "Sign in to Fashion Centre"}
-        </Title>
-        <Body>
-          {simulation
-            ? "Explore the sign-in flow with a sample number."
-            : step === "account"
-              ? "Manage your saved photo for your next look."
-              : step === "code" ? "Enter the six-digit code we sent." : "Choose a sign-in option to continue."}
-        </Body>
+    <SignedInAccount
+      demo={simulation}
+      studio={studio}
+      busy={busy}
+      hasPhoto={hasPhoto}
+      photoVersion={photoVersion}
+      photoError={photoError}
+      editing={editingPhoto}
+      onEdit={() => setEditingPhoto(true)}
+      onCancelEdit={() => setEditingPhoto(false)}
+      onPhotoError={() => setPhotoError(true)}
+      onPhotoLoad={() => setPhotoError(false)}
+      onRetryPhoto={() => {
+        setPhotoError(false);
+        setPhotoVersion((v) => v + 1);
+      }}
+      onSaved={() => {
+        setEditingPhoto(false);
+        setHasPhoto(true);
+        setPhotoError(false);
+        setPhotoVersion((v) => v + 1);
+      }}
+      onBrowse={browse}
+      onLogout={() => void logout()}
+      onRestartDemo={() => {
+        setStep("phone");
+        setCode("");
+        setResend(0);
+        setMessage("");
+        setMessageError(false);
+      }}
+    />
+  );
+return (
+  <View style={{ flex: 1, backgroundColor: p.background }}>
+    <View style={{ height: "42%" }}>
+      <Image
+        source={require("../assets/editorial/field-wide.jpg")}
+        accessible={false}
+        resizeMode="cover"
+        style={{ width: "100%", height: "100%" }}
+      />
+    </View>
+
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      style={{ flex: 1, marginTop: -28, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: p.surface }}
+      contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 28, paddingBottom: 36, gap: 18 }}
+    >
+      <View style={{ gap: 4 }}>
+        <Text accessibilityRole="header" style={{ color: p.text, fontFamily: displayFont, fontSize: 28, lineHeight: 34 }}>
+          {mode === "signup" ? "Create account" : "Welcome back"}
+        </Text>
+<Text style={{ color: p.muted, fontSize: 14, lineHeight: 20 }}>
+  {simulation
+    ? "Try the sign-in with a sample number."
+    : step === "code"
+      ? "Enter the code we sent on WhatsApp."
+      : "Continue with a single tap or WhatsApp."}
+</Text>
       </View>
-      {simulation && (
-        <AccountNotice
-          title="Demo only · No network activity"
-          message="No messages, accounts or uploads. Use a sample number and the demo code 123456."
-        />
-      )}
+
       {!!message && <AccountNotice message={message} error={messageError} />}
-      {step === "phone" && (
-        <Card>
-          {!simulation && <GoogleSignInButton onPress={() => void signInWith("google")}
-            disabled={busy} busy={openingProvider === "google"} />}
-          {!simulation && appleAvailable && <Pressable
-            accessibilityRole="button" accessibilityLabel="Sign in with Apple"
-            accessibilityState={{ disabled: busy, busy: openingProvider === "apple" }}
-            disabled={busy} onPress={() => void signInWith("apple")}
-            style={({ pressed }) => ({
-              minHeight: metrics.touch, borderRadius: metrics.controlRadius,
-              backgroundColor: "#000", alignItems: "center", justifyContent: "center",
-              opacity: pressed || busy ? 0.65 : 1,
-            })}>
-            <Image source={require("../assets/identity/apple-sign-in.png")}
-              accessible={false} resizeMode="contain" style={{ width: "100%", maxWidth: 240, height: 48 }} />
-          </Pressable>}
-          <AccountSection title={simulation ? "Your mobile number" : "Or use WhatsApp"}/>
-          <Text style={{color: p.text, fontSize: 14, fontWeight: "600"}}>WhatsApp number</Text>
-          <View style={{flexDirection: fontScale >= 1.4 || width < 340 ? "column" : "row", alignItems: "stretch", gap: 8}}>
-            <CountryPicker country={country} onChange={setCountry} disabled={busy}/>
-            <View style={{flexGrow: 1, flexShrink: 1, minWidth: 0}}>
-              <Field
-                compact
-                style={{minHeight: metrics.touch, fontSize: 16}}
-                label="WhatsApp number"
-                placeholder="Mobile number"
-                value={phone}
-                onChangeText={setPhone}
-                keyboardType="phone-pad"
-                inputMode="tel"
-                autoComplete={simulation ? "off" : "tel-national"}
-                textContentType={simulation ? "none" : "telephoneNumber"}
-                importantForAutofill={simulation ? "no" : "yes"}
-                autoCorrect={false}
-                editable={!busy}
-                maxLength={22}
-                returnKeyType="done"
-                onSubmitEditing={() => {
-                  if (!busy && phone.trim()) void action(false);
-                }}
-              />
-            </View>
-          </View>
-          <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
-            Use the number registered with WhatsApp, without the country code.
-          </Text>
-          <Button
-            label={
-              busy && !openingProvider
-                ? "Sending code…"
-                : simulation
-                  ? "Start demo"
-                  : "Send WhatsApp code"
-            }
-            disabled={busy || !phone.trim()}
-            busy={busy && !openingProvider}
-            onPress={() => void action(false)}
-          />
-          {simulation && (
-            <Button
-              label="Simulate delivery failure"
-              secondary
-              disabled={busy}
-              onPress={() => {
-                setMessageError(true);
-                setMessage("Simulated failure. Nothing was sent.");
-              }}
-            />
-          )}
-          {!simulation && <Pressable accessibilityRole="link" disabled={busy} onPress={openMerchant} style={{alignSelf:"center",minHeight:48,justifyContent:"center"}}><Text style={{color:p.muted,fontSize:13,textDecorationLine:"underline"}}>For stores</Text></Pressable>}
-        </Card>
-      )}
-      {step === "code" && (
-        <Card>
-          <AccountSection
-            step="Step 2 of 2"
-            title="Enter your code"
-            description={`Code for ${sentTo.slice(0, 3)} •••• ${sentTo.slice(-3)}`}
-          />
+{step === "phone" && (
+  <View style={{ gap: 12 }}>
+    <View style={{ zIndex: 10, elevation: 10 }}>
+<View style={{ flexDirection: fontScale >= 1.4 || width < 340 ? "column" : "row", alignItems: "stretch", borderRadius: metrics.controlRadius, borderWidth: 0.5, borderColor: issue ? p.error : p.line, backgroundColor: p.surface }}>
+        <InlineCountryPicker country={country} onChange={setCountry} disabled={busy} />
+        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <Field
-            label="Six-digit code"
-            placeholder="000000"
-            value={code}
-            onChangeText={(v) => setCode(v.replace(/\D/g, ""))}
-            keyboardType="number-pad"
-            inputMode="numeric"
-            autoComplete={simulation ? "off" : "one-time-code"}
-            textContentType={simulation ? "none" : "oneTimeCode"}
+            compact
+            style={{ minHeight: metrics.touch, fontSize: 16, borderWidth: 0 }}
+            label="WhatsApp number"
+            placeholder="Mobile number"
+            value={phone}
+            onChangeText={setPhone}
+            keyboardType="phone-pad"
+            inputMode="tel"
+            autoComplete={simulation ? "off" : "tel-national"}
+            textContentType={simulation ? "none" : "telephoneNumber"}
             importantForAutofill={simulation ? "no" : "yes"}
             autoCorrect={false}
             editable={!busy}
-            maxLength={6}
+            maxLength={22}
             returnKeyType="done"
-            onSubmitEditing={() => {
-              if (!busy && remaining && code.length === 6) void action(true);
-            }}
-            onLayout={(event) =>
-              setCodeFieldWidth(event.nativeEvent.layout.width)
-            }
-            style={{
-              ...codeMetrics,
-              fontVariant: ["tabular-nums"],
-              textAlign: "center",
-            }}
+            onSubmitEditing={() => { if (!busy && phone.trim()) void action(false); }}
           />
-          <Text
-            style={{
-              color: remaining ? p.muted : p.error,
-              fontSize: 13,
-              textAlign: "center",
-            }}
-          >
-            {remaining
-              ? `Code expires in ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`
-              : "Code expired. Request a new one below."}
-          </Text>
-          <Button
-            busy={busy}
-            label={busy ? "Please wait…" : "Verify code"}
-            disabled={busy || remaining === 0 || code.length !== 6}
-            onPress={() => void action(true)}
-          />
-          <Button
-            label={cooldown ? `Resend code in ${cooldown}s` : "Resend code"}
-            disabled={busy || cooldown > 0}
-            secondary
-            onPress={() => void action(false)}
-          />
-          <Button
-            label="Use a different number"
-            disabled={busy}
-            secondary
-            onPress={() => {
-              setStep("phone");
-              setCode("");
-              setMessage("");
-              setMessageError(false);
-            }}
-          />
-          {simulation && (
-            <Button
-              label="Simulate expiry"
-              secondary
-              disabled={busy}
-              onPress={() => {
-                setExpires(0);
-                setResend(0);
-              }}
-            />
-          )}
-        </Card>
+        </View>
+      </View>
+    </View>
+{!!issue && (
+  <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 }}>
+    <Icon name="info" size={14} color={p.error} />
+    <Text style={{ flex: 1, color: p.error, fontSize: 12, lineHeight: 17 }}>{issue}</Text>
+  </View>
+)}
+    <Button
+  label={busy && !openingProvider ? "Sending code…" : simulation ? "Start demo" : "Send WhatsApp code"}
+  disabled={busy || !phoneValid}
+  busy={busy && !openingProvider}
+  onPress={() => void action(false)}
+/>
+
+    <View style={{ marginTop: 1, marginBottom: 8, alignItems: "center" }}>
+      <SignInDivider label="or continue with" />
+    </View>
+
+{!simulation && (
+  <View style={{ flexDirection: "row", justifyContent: "center", gap: 16 }}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Continue with Google"
+      disabled={busy}
+      onPress={() => void signInWith("google")}
+      style={({ pressed }) => ({
+        width: 50, height: 50, borderRadius: 25,
+        borderWidth: 1, borderColor: p.line, backgroundColor: p.surface,
+        alignItems: "center", justifyContent: "center",
+        opacity: pressed || busy ? 0.6 : 1,
+      })}
+    >
+      {openingProvider === "google" ? (
+        <ActivityIndicator color={p.accent} />
+      ) : (
+        <Svg width={18} height={18} viewBox="0 0 48 48">
+          <Path fill={p.text} d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.5 5.4 2.6 13.3l7.8 6C12.3 13.6 17.7 9.5 24 9.5z" />
+          <Path fill={p.text} d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4 7.1-10 7.1-17.5z" />
+          <Path fill={p.text} d="M10.4 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.8-6C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.8-6z" />
+          <Path fill={p.text} d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.3 0-11.7-4.2-13.6-10l-7.8 6C6.5 42.6 14.6 48 24 48z" />
+        </Svg>
       )}
-      {step === "account" &&
-        (simulation ? (
-          <Card>
-            <AccountSection
-              step="Demo complete"
-              title="You’re all set"
-              description="No authenticated session exists. Local favourites remain on this device."
-            />
-            <Button
-              label="Restart demo"
-              onPress={() => {
-                setStep("phone");
-                setCode("");
-                setResend(0);
-                setMessage("");
-                setMessageError(false);
-              }}
-            />
-          </Card>
+    </Pressable>
+
+    {appleAvailable && (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Continue with Apple"
+        disabled={busy}
+        onPress={() => void signInWith("apple")}
+        style={({ pressed }) => ({
+          width: 50, height: 50, borderRadius: 25,
+          backgroundColor: "#000", alignItems: "center", justifyContent: "center",
+          opacity: pressed || busy ? 0.6 : 1,
+        })}
+      >
+        {openingProvider === "apple" ? (
+          <ActivityIndicator color="#FFFFFF" />
         ) : (
-          <>
-            <Card>
-              <AccountSection
-                step="Signed in"
-                title="Your saved photo"
-                description="This is the photo used for saved-photo try-on."
-              />
-              {hasPhoto === false ? (
-                <AccountNotice message="Start a scan below, then review it before saving." />
-              ) : !photoError ? (
-                <PhotoPreview
-                  compact
-                  key={photoVersion}
-                  source={{
-                    uri: configuredUrl("/api/users/me/photo?v=" + photoVersion),
-                    cache: "reload",
-                  }}
-                  onError={() => setPhotoError(true)}
-                  onLoad={() => setPhotoError(false)}
-                  label="Saved account photo if available"
-                />
-              ) : (
-                <>
-                  <AccountNotice message="No saved photo could be loaded. Add one below, or check your session and connection." />
-                  <Button
-                    label="Retry saved photo"
-                    secondary
-                    onPress={() => {
-                      setPhotoError(false);
-                      setPhotoVersion((v) => v + 1);
-                    }}
-                  />
-                </>
-              )}
-            </Card>
-         
-            <PhotoEditor
-              onSaved={async () => {
-                setHasPhoto(true);
-                setPhotoError(false);
-                setPhotoVersion((v) => v + 1);
-                await onPhotoSaved?.();
-              }}
-            />
-            <Button
-              busy={busy}
-              label={busy ? "Signing out…" : "Sign out"}
-              disabled={busy}
-              secondary
-              onPress={() => void logout()}
-            />
-          </>
-        ))}
-      {!simulation && <Button label={studio ? "Return to Try On" : step === "account" ? "Start browsing" : "Continue as guest"} secondary onPress={browse} />}
-    </Screen>
-  );
+          <Svg width={20} height={20} viewBox="0 0 384 512">
+            <Path fill="#FFFFFF" d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z" />
+          </Svg>
+        )}
+      </Pressable>
+    )}
+  </View>
+)}
+    {!simulation && (
+      <Pressable accessibilityRole="link" disabled={busy} onPress={openMerchant} style={{ alignSelf: "center", marginTop: 10, marginBottom: 5, justifyContent: "center" }}>
+        <Text style={{ color: p.muted, fontSize: 14, textDecorationLine: "underline" }}>I’m a store owner</Text>
+      </Pressable>
+    )}
+{!simulation && (
+  <Button
+    label={studio ? "Back to Try On" : signedIn ? "Start browsing" : "Browse as guest"}
+    secondary
+    onPress={browse}
+  />
+)}
+  </View>
+)}
+
+</ScrollView>
+  </View>
+);
 }
 function SavedTryOn({ route, navigate }: Props) {
   const { products } = useApp();
@@ -588,6 +569,15 @@ function SavedTryOn({ route, navigate }: Props) {
   const [prerequisite, setPrerequisite] = useState<"sign-in" | "photo" | null>(null);
   const [checkVersion, setCheckVersion] = useState(0);
   const accountTicket = useRef<AccountTicket | null>(null);
+  const [editing, setEditing] = useState(false);
+
+  function onPhotoSaved() {
+    setEditing(false);
+    setResult("");
+    setPreviewError(false);
+    setPreviewVersion(v => v + 1);
+    setCheckVersion(v => v + 1); // check the account and photo again
+  }
   const alive = useRef(true),
     submitted = useRef(false),
     abort = useRef(new AbortController()),
@@ -1255,7 +1245,7 @@ function ActiveAccountScreen(props: Props) {
           <Card>
             <AccountSection
               title="Try on this garment"
-              description="Choose a photo from your library or use your saved account photo. You’ll review it before generation."
+              description="Use your saved account photo. You’ll review it before generation."
             />
             <Button
               label="Continue to try-on"
@@ -1280,6 +1270,8 @@ function ActiveAccountScreen(props: Props) {
 /** Native stacks retain blurred routes: explicitly unmount transient photos and requests. */
 export function AccountScreen(props: Props) {
   const focused = useIsFocused();
+  const isLogin = props.route.name === "login" || props.route.name === "login-demo";
+const isTryOn = props.route.name === "try-on";
   const [foreground, setForeground] = useState(
     AppState.currentState === "active",
   );
@@ -1289,14 +1281,156 @@ export function AccountScreen(props: Props) {
     );
     return () => subscription.remove();
   }, []);
-  // Do not unmount camera screens for their native activity transitions.
-  if (!focused || (props.route.name === "try-on" && !foreground))
+// Login stays on screen during the transition
+if (!isLogin && (!focused || (isTryOn && !foreground)))
+  return (
+    <Screen>
+      {isTryOn ? (
+        <Body>Try-on paused. An already submitted provider job may continue.</Body>
+      ) : null}
+    </Screen>
+  );
+
+return <ActiveAccountScreen {...props} />;
+}
+function SignedInAccount({
+  demo,
+  studio,
+  busy,
+  hasPhoto,
+  photoVersion,
+  photoError,
+  editing,
+  onEdit,
+  onCancelEdit,
+  onPhotoError,
+  onPhotoLoad,
+  onRetryPhoto,
+  onSaved,
+  onBrowse,
+  onLogout,
+  onRestartDemo,
+}: {
+  demo: boolean;
+  studio: boolean;
+  busy: boolean;
+  hasPhoto: boolean | undefined;
+  photoVersion: number;
+  photoError: boolean;
+  editing: boolean;
+  onEdit: () => void;
+  onCancelEdit: () => void;
+  onPhotoError: () => void;
+  onPhotoLoad: () => void;
+  onRetryPhoto: () => void;
+  onSaved: () => void;
+  onBrowse: () => void;
+  onLogout: () => void;
+  onRestartDemo: () => void;
+}) {
+  const p = usePalette();
+
+  if (demo)
     return (
-      <Screen>
-        <Body>
-          Try-on paused. An already submitted provider job may continue.
-        </Body>
+      <Screen contentContainerStyle={{ maxWidth: 704, gap: 12 }}>
+        <Title>You’re all set</Title>
+        <Body>Demo complete. Local favourites stay on this device.</Body>
+        <Button label="Restart demo" onPress={onRestartDemo} />
       </Screen>
     );
-  return <ActiveAccountScreen {...props} />;
+
+  const hasSavedPhoto = hasPhoto !== false;
+
+  return (
+    <Screen contentContainerStyle={{ maxWidth: 704, gap: 12 }}>
+      <View
+        style={{
+          gap: 6,
+          paddingTop: 4,
+          paddingBottom: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: p.line,
+        }}
+      >
+        <Title>Your photo</Title>
+        <Body>
+          {hasSavedPhoto
+            ? "This photo is used for your try-ons."
+            : "Add a clear, full-body photo to start trying on pieces."}
+        </Body>
+      </View>
+
+{hasSavedPhoto && (
+  <Card>
+    {!photoError ? (
+      <PhotoPreview
+        compact
+        key={photoVersion}
+        source={{
+          uri: configuredUrl("/api/users/me/photo?v=" + photoVersion),
+          cache: "reload",
+        }}
+        onError={onPhotoError}
+        onLoad={onPhotoLoad}
+        label="Saved account photo"
+      />
+    ) : (
+      <>
+        <AccountNotice message="Your photo couldn’t load. Check your connection and try again." />
+        <Button label="Retry" secondary onPress={onRetryPhoto} />
+      </>
+    )}
+  </Card>
+)}
+
+{!hasSavedPhoto ? (
+  <PhotoEditor onSaved={onSaved} />
+) : editing ? (
+  <>
+    <PhotoEditor onSaved={onSaved} />
+    <Button label="Cancel" secondary onPress={onCancelEdit} />
+  </>
+) : (
+  <Button label="Replace photo" secondary onPress={onEdit} />
+)}
+      {/* {editing ? (
+        <>
+          <PhotoEditor onSaved={onSaved} />
+          <Button label="Cancel" secondary onPress={onCancelEdit} />
+        </>
+      ) : (
+        <Button
+          label={hasSavedPhoto ? "Replace photo" : "Add photo"}
+          secondary
+          onPress={onEdit}
+        />
+      )} */}
+
+      <Button
+        label={studio ? "Return to Try On" : "Start browsing"}
+        onPress={onBrowse}
+      />
+
+      <Pressable
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={onLogout}
+        style={{
+          alignSelf: "center",
+          minHeight: metrics.touch,
+          justifyContent: "center",
+        }}
+      >
+        <Text
+          style={{
+            color: p.muted,
+            fontSize: 14,
+            textDecorationLine: "underline",
+          }}
+        >
+          {busy ? "Signing out…" : "Sign out"}
+        </Text>
+      </Pressable>
+    </Screen>
+  );
 }

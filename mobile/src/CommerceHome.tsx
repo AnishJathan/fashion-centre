@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Text, TextInput } from "./Typography";
 import { AccessibilityInfo, ActivityIndicator, BackHandler, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, findNodeHandle, useWindowDimensions } from "react-native";
 import { useFocusEffect } from '@react-navigation/native';
@@ -16,6 +16,43 @@ import { Button, Icon, Photo, useDockInset, usePalette } from './ui';
 import { money, type Product } from './core/domain';
 import type { Route } from './navigation';
 import { homeCategories, homePrice, homeSuggestions, homeValueCollections, type BrowseSelection } from './commerceHome.ts';
+import { FilterModal } from './FilterModal';
+
+
+export function StoreRail({ navigate }: { navigate: (route: Route) => void }) {
+  const app = useApp();
+  const p = usePalette();
+
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: metrics.compactGap }}>
+      {app.brands.map(store => {
+        const following = app.followed.includes(store.id);
+        const open = () => navigate({ name: 'brand', brandId: store.id });
+        return (
+          <View key={store.id} style={{ width: 96, alignItems: 'center', gap: 6 }}>
+            <View style={{ width: 80, height: 80 }}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Browse ${store.name}`} onPress={open}
+                style={({ pressed }) => ({ width: 80, height: 80, borderRadius: 40, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: p.surface, borderWidth: 2, borderColor: p.line, opacity: pressed ? 0.78 : 1 })}>
+                {store.image
+                  ? <Photo embedded uri={storeThumbnail(store.image)} label="" height={80} allowRetry={false} />
+                  : <BrandMark id={store.id} name={store.name} size={40} />}
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${following ? 'Unfollow' : 'Follow'} ${store.name}`}
+                accessibilityState={{ selected: following }} hitSlop={10}
+                onPress={() => void app.toggleFollowed(store.id)}
+                style={({ pressed }) => ({ position: 'absolute', right: 0, bottom: 0, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: p.surface, backgroundColor: following ? p.surface : p.accent, transform: [{ scale: pressed ? 0.9 : 1 }] })}>
+                <Icon name={following ? 'check' : 'plus'} size={13} color={following ? p.accent : p.onAccent} />
+              </Pressable>
+            </View>
+            <Text numberOfLines={2} onPress={open} style={{ color: p.text, fontSize: 11, lineHeight: 16, fontWeight: '500', textAlign: 'center', minHeight: 32 }}>
+              {store.name}
+            </Text>
+          </View>
+        );
+      })}
+    </ScrollView>
+  );
+}
 
 export function CommerceHome({ navigate, onBrowse, children }: {
   navigate: (route: Route) => void; onBrowse: (selection?: BrowseSelection) => void; children?: React.ReactNode;
@@ -100,6 +137,7 @@ export function CommerceHome({ navigate, onBrowse, children }: {
   const grid = shoppingGridLayout(pageWidth, window.fontScale);
   const rows = homeFeedRows(products, count, grid.columns);
   const cardWidth = Math.min(176, Math.max(126, (pageWidth - 8) / 2));
+  const [filterOpen, setFilterOpen] = useState(false);
   const view = (product: Product) => {
     Keyboard.dismiss();
     navigate({ name: 'product', productId: product.id, brandId: product.brandId });
@@ -128,7 +166,7 @@ export function CommerceHome({ navigate, onBrowse, children }: {
           style={[s.searchToggle, { backgroundColor: p.surface, borderColor: p.line }, searchOpen ? { width: metrics.touch } : { flex: 1, paddingHorizontal: metrics.gap }]}
         >
           <Icon name={searchOpen ? 'arrow-left' : 'search'} color={p.accent} size={19} />
-          {!searchOpen && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: query.trim() ? p.text : p.muted, fontSize: 14 }}>{query.trim() || 'Search the catalogue'}</Text>}
+          {!searchOpen && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: query.trim() ? p.text : p.muted, fontSize: 14 }}>{query.trim() || 'Search the catalogue...'}</Text>}
         </Pressable>
         {searchOpen ? <View testID="home-search-field" style={[s.search, { borderColor: p.controlLine, backgroundColor: p.surface }]}>
           <TextInput
@@ -155,35 +193,47 @@ export function CommerceHome({ navigate, onBrowse, children }: {
           accessibilityRole="button"
           accessibilityLabel="Filters & sort"
           accessibilityHint="Open catalogue filters for category, store and sort order."
-          onPress={() => onBrowse({ showFilters: true, ...(query.trim() ? { query: query.trim() } : {}) })}
+          onPress={() => setFilterOpen(true)}
           style={[s.filterToggle, { borderColor: p.line, backgroundColor: p.surface }]}
         ><Icon name="sliders" size={19} color={p.accent} /></Pressable>}
       </View>
-      {!searchOpen && <ScrollView horizontal testID="home-category-shortcuts" accessibilityLabel="Shop by category"
-        showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-        style={{ minWidth: 0, flexGrow: 0 }} contentContainerStyle={{ gap: metrics.compactGap, alignItems: 'center' }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Shop all" onPress={() => onBrowse()}
-          style={[s.category, { maxWidth: pageWidth, borderColor: p.accent, backgroundColor: p.accent }]}>
-          <Icon name="grid" size={16} color={p.onAccent} />
-          <Text style={[s.categoryLabel, { color: p.onAccent }]}>Shop all</Text>
-        </Pressable>
-        {categories.map(group => (
-          <Pressable key={group.category} accessibilityRole="button" accessibilityLabel={group.category}
-            accessibilityHint={`Browse ${group.category} in the catalogue.`} onPress={() => onBrowse({ category: group.category })}
-            style={[s.category, { maxWidth: pageWidth, borderColor: p.line, backgroundColor: p.surface }]}>
-            {!!group.image && <View style={s.categoryPhoto}><Photo embedded uri={group.image} label={group.category} height={24} allowRetry={false} /></View>}
-            <Text style={[s.categoryLabel, { color: p.text }]}>{group.category}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>}
+{!searchOpen && (
+  <ScrollView horizontal testID="home-category-shortcuts" accessibilityLabel="Shop by category"
+    showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+    style={{ minWidth: 0, flexGrow: 0 }} contentContainerStyle={{ gap: metrics.gap, paddingRight: metrics.gap }}>
+    {[{ key: 'all', label: 'Shop all', image: undefined as string | undefined, all: true },
+      ...categories.map(group => ({ key: group.category, label: group.category, image: group.image as string | undefined, all: false }))].map(item => (
+      <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.label}
+        accessibilityHint={item.all ? undefined : `Browse ${item.label} in the catalogue.`}
+        onPress={() => item.all ? onBrowse() : onBrowse({ category: item.label })}
+        style={{ width: 90, alignItems: 'center', gap: 6 }}>
+        <View style={{ width: 64, height: 64, borderRadius: 32, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: item.all ? p.accent : p.surface, borderWidth: 1, borderColor: item.all ? p.accent : p.line }}>
+          {item.all
+            ? <Icon name="grid" size={24} color={p.onAccent} />
+            : item.image
+              ? <Photo embedded uri={item.image} label={item.label} height={64} allowRetry={false} />
+              : <Icon name="grid" size={24} color={p.accent} />}
+        </View>
+        <Text numberOfLines={2} style={{ color: p.text, fontSize: 10, lineHeight: 14, fontWeight: '500', textAlign: 'center' }}>{item.label}</Text>
+      </Pressable>
+    ))}
+  </ScrollView>
+)}
       {searchOpen && query.trim() ? <ScrollView testID="home-search-suggestions" keyboardShouldPersistTaps="handled" style={{ maxHeight: Math.min(220, window.height * .28), backgroundColor: p.surface, borderRadius: metrics.cardRadius }} contentContainerStyle={{ padding: 6 }}>
         {suggestions.map(product => <Pressable key={product.id} accessibilityRole="button" accessibilityLabel={`View ${product.name}, ${product.brandName}, ${product.category}`} onPress={() => view(product)} style={s.suggestion}><Icon name="search" size={16} color={p.muted} /><View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '600' }}>{product.name}</Text><Text style={[s.small, { color: p.muted }]}>{product.brandName} · {product.category}</Text></View><Icon name="arrow-up-right" size={17} color={p.accent} /></Pressable>)}
         {!suggestions.length && <Text style={{ padding: 12, color: p.muted }}>No matching items in the loaded catalogue.</Text>}
         <Button label={`Search for “${query.trim()}”`} onPress={submitSearch} />
       </ScrollView> : null}
     </View>
+    <FilterModal
+  visible={filterOpen}
+  onClose={() => setFilterOpen(false)}
+  onApply={selection => onBrowse({ ...selection, ...(query.trim() ? { query: query.trim() } : {}) })}
+/>
     </View>
   );
+
+  
   return <KeyboardAvoidingView testID="home-feed-screen" onLayout={event => setViewportWidth(event.nativeEvent.layout.width)} style={{ flex: 1, minWidth: 0, backgroundColor: p.background }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={headerHeight}>
     <FlatList
       testID="home-product-feed"
@@ -211,32 +261,14 @@ export function CommerceHome({ navigate, onBrowse, children }: {
               <Text style={{ fontFamily: displayFont, fontSize: 19, color: p.text }}>{item.label}</Text><Icon name="arrow-up-right" color={p.accent} size={18} />
             </Pressable>)}
         </View>}
-        {!!app.brands.length && !searchOpen && <View style={{ gap: metrics.compactGap }}>
-          <SectionTitle title="Shop by stores" action="All stores" onPress={() => navigate({ name: 'brands' })} />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: metrics.compactGap}}>
-            {app.brands.map(store => <View key={store.id} style={{width: Math.max(144, Math.min(220, viewportWidth * .44)), borderRadius: metrics.insetRadius, borderWidth: 1, borderColor: p.line, backgroundColor: p.surface, overflow: 'hidden'}}>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Browse ${store.name}`} onPress={() => navigate({name:'brand', brandId:store.id})} style={({pressed}) => ({opacity:pressed ? .78 : 1})}>
-                {store.image ? <Photo embedded uri={storeThumbnail(store.image)} label="" height={76} allowRetry={false}/> : <View style={{height:76,alignItems:"center",justifyContent:"center",backgroundColor:p.tint}}><BrandMark id={store.id} name={store.name} size={26}/></View>}
-                <View style={{padding: 10, gap: 3}}>
-                  <Text style={{color:p.text, fontFamily:displayFont, fontSize:18}}>{store.name}</Text>
-                  <Text style={{color:p.accent, fontSize:12, fontWeight:'600'}}>{store.products.length} pieces  →</Text>
-                </View>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${app.followed.includes(store.id) ? 'Unfollow' : 'Follow'} ${store.name}`} accessibilityState={{selected:app.followed.includes(store.id)}} onPress={() => void app.toggleFollowed(store.id)} style={{minHeight:44, justifyContent:'center',paddingHorizontal:10,borderTopWidth:1,borderColor:p.line}}>
-                <Text style={{color:p.muted,fontWeight:'600'}}>{app.followed.includes(store.id) ? '✓ Following' : '+ Follow'}</Text>
-              </Pressable>
-            </View>)}
-          </ScrollView>
-        </View>}
-        {!searchOpen && <EditorialCover hasStores={hasStores} openCollection={() => hasStores ? onBrowse() : navigate({ name: 'stores' })} />}
-        {!searchOpen && <FollowedBrandRail navigate={navigate} />}
-        {!searchOpen && (
-        <Button
-            secondary
-            label="Discover your style"
-            onPress={() => navigate({ name: "style-analysis" })}
-          />
-        )}
+        {!searchOpen && <EditorialCover hasStores={hasStores} exploreBrands={() => navigate({ name: 'brands' })} openCollection={() => hasStores ? onBrowse() : navigate({ name: 'stores' })} />}
+     
+{!!app.brands.length && !searchOpen && <View style={{ gap: metrics.compactGap }}>
+  <SectionTitle title="Shop by stores" action="All stores" onPress={() => navigate({ name: 'brands' })} />
+  <StoreRail navigate={navigate} />
+</View>}
+
+
         {!!products.length && <SectionTitle title="Your next fit" subtitle="Keep exploring · Scroll for more pieces" onPress={() => onBrowse()} />}
         {app.catalogueLoading && <View style={{ flexDirection: 'row', gap: 8, padding: 10 }}><ActivityIndicator accessibilityLabel="Loading catalogues" color={p.accent} /><Text accessibilityLiveRegion="polite" style={{ color: p.muted, fontSize: 13 }}>Loading your catalogues…</Text></View>}
         {!!app.catalogueError && <View style={{ gap: 4, padding: 10, backgroundColor: p.errorSurface, borderRadius: metrics.cardRadius }}><Text accessibilityRole="alert" style={{ color: p.error, fontSize: 13 }}>{app.catalogueError}</Text><Button label="Retry catalogues" onPress={() => { void app.reload(); }} /></View>}
@@ -258,7 +290,7 @@ export function CommerceHome({ navigate, onBrowse, children }: {
     />
   </KeyboardAvoidingView>;
 }
-function HomeProductCard({ product, cardWidth, navigate }: { product: Product; cardWidth: number; navigate: (route: Route) => void }) {
+export function HomeProductCard({ product, cardWidth, navigate }: { product: Product; cardWidth: number; navigate: (route: Route) => void }) {
   const p = usePalette();
   const view = () => navigate({ name: 'product', productId: product.id, brandId: product.brandId });
   const available = product.variants.some(variant => variant.available);
@@ -273,8 +305,10 @@ function HomeProductCard({ product, cardWidth, navigate }: { product: Product; c
       </Pressable>
     </View>
     <Pressable accessibilityRole="button" accessibilityLabel={`View ${product.name}, ${homePrice(product)}`} onPress={view} style={{ paddingHorizontal: 1, gap: 2, minHeight: 64 }}>
-      <Text numberOfLines={2} style={{ color: p.text, fontSize: 12, lineHeight: 17 }}><Text style={{ fontWeight: '700' }}>{product.brandName} </Text>{product.name}</Text>
-      <Text style={{ color: p.text, fontWeight: '800', fontSize: 14, lineHeight: 20 }}>{homePrice(product)}</Text>
+    <View style={{ gap: 1 }}>
+      <Text numberOfLines={1} style={{ color: p.text, fontSize: 12, lineHeight: 16, fontWeight: '700' }}>{product.brandName}</Text>
+      <Text numberOfLines={1} style={{ color: p.text, fontSize: 12, lineHeight: 16 }}>{product.name}</Text></View>
+      <Text style={{ color: p.text, fontWeight: '700', fontSize: 12, lineHeight: 20 }}>{homePrice(product)}</Text>
       <Text style={{ color: available ? p.muted : p.error, fontSize: 10, lineHeight: 14 }}>{available ? 'Demo catalogue' : 'Unavailable in this catalogue'}</Text>
     </Pressable>
   </View>;
@@ -293,7 +327,7 @@ const s = StyleSheet.create({
   sectionLink: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4 },
   small: { fontSize: 10, lineHeight: 14 },
   category: { minWidth: metrics.touch, minHeight: metrics.touch, paddingVertical: 6, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: metrics.compactGap, borderWidth: 1, borderRadius: metrics.controlRadius },
-  categoryPhoto: { height: 24, width: 24, borderRadius: 12, overflow: 'hidden' },
+  categoryPhoto: { height: 28, width: 28, borderRadius: 14, overflow: 'hidden' },
   categoryLabel: { flexShrink: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },
   rail: { gap: 8, paddingBottom: 3 },
 });
