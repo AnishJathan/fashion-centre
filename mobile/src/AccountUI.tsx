@@ -216,7 +216,7 @@ export function AccountSection({
   return (
     <View style={{ gap: metrics.compactGap }}>
       {!!step && (
-        <Text style={{ color: p.accent, fontSize: 11, lineHeight: 18, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase" }}>{step}</Text>
+        <Text style={{ color: p.accent, fontSize: 11, lineHeight: 18, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase" }}>{step}</Text>
       )}
       <Heading>{title}</Heading>
       {!!description && <Body>{description}</Body>}

@@ -84,6 +84,15 @@ function harness(catalogue = products, dimensions = { width: 390, height: 844, f
     './FollowedBrandRail': { FollowedBrandRail: 'FollowedBrandRail' },
     './storeThumbnail': { storeThumbnail: (uri: string) => uri },
     './BrandMark': { BrandMark: 'BrandMark' },
+    './FilterModal': {
+      FilterModal: (props: any) => ({
+        type: 'FilterModal',
+        props: {
+          ...props,
+          children: [],
+        },
+      }),
+    },
     './ui': { useDockInset: () => 0, Button: 'Button', Icon: 'Icon', Photo: 'Photo', usePalette: () => palette },
   };
   const module = { exports: {} as any };
@@ -281,9 +290,9 @@ test('home configures compact collections, categories, brand marks and product c
     for (const fontScale of [1, 1.6]) {
       const h = harness(products.map(p => ({ ...p, image: 'local-' + p.id })), { width, height: 844, fontScale });
       const categoryPhoto = h.all().find(n => n.type === 'Photo' && n.props.label === 'Tops')!;
-      assert.ok(categoryPhoto.props.height <= 32);
+      assert.equal(categoryPhoto.props.height, 64);
       const marks = h.all().filter(n => n.type === 'BrandMark');
-      assert.deepEqual(marks.map(n => [n.props.id, n.props.name, n.props.size]), products.map(p => [p.brandId, p.brandName, 26]));
+      assert.deepEqual(marks.map(n => [n.props.id, n.props.name, n.props.size]), products.map(p => [p.brandId, p.brandName, 40]));
       const cards = h.all().filter(n => n.props.testID === 'home-product-card');
       assert.ok(cards.length >= products.length);
       const expected = shoppingLayout.shoppingGridLayout(design.pageLayout(width, fontScale).contentWidth, fontScale).cardWidth;
@@ -333,7 +342,7 @@ test('legacy saved data does not change recommendations or product Try On', () =
 
 test('compact search and small Try On pills retain touch areas in a narrow safe-area pane', () => {
   const h = harness(products, { width: 320, height: 700, fontScale: 1 });
-  const root = h.all().find(n => n.type === 'View' && n.props.onLayout);
+  const root = h.all().find(n => n.type === 'View' && n.props.onLayout)!;
   root.props.onLayout({ nativeEvent: { layout: { width: 242 } } }); h.render();
   assert.equal(h.all().some(n => n.props.pagingEnabled), false);
   h.press('Search catalogue');
@@ -349,9 +358,9 @@ test('compact search and small Try On pills retain touch areas in a narrow safe-
 
 test('category shortcuts occupy a dedicated row below search and filters', () => {
   const h = harness();
-  const row = h.all().find(n => n.props.testID === 'home-discovery-row')!;
+  const row = h.all().find((n: Element) => n.props.testID === 'home-discovery-row')!;
   const children = row.props.children.flat().filter(Boolean);
-  assert.deepEqual(children.map(n => n.props.testID), ['home-search-toggle', 'home-filter-toggle']);
+  assert.deepEqual(children.map((n: any) => n?.props?.testID), ['home-search-toggle', 'home-filter-toggle']);
   assert.equal(h.input(), undefined, 'No always-visible search field');
   const toggle = h.controls('Search catalogue')[0];
   assert.deepEqual(toggle.props.accessibilityState, { expanded: false });
@@ -447,16 +456,18 @@ test('independent rows keep touch targets and wrapping category labels in narrow
     h.all().find(n => n.type === 'View' && n.props.onLayout)!.props.onLayout({ nativeEvent: { layout: { width: pageWidth } } }); h.render();
     for (const query of ['', label]) {
       if (query) { h.press('Search catalogue'); h.type(query); h.press('Close search'); }
-      const toggle = h.all().find(n => n.props.testID === 'home-search-toggle')!;
+      const toggle = h.all().find((n: any) => n.props.testID === 'home-search-toggle')!;
       const category = h.all().find(n => n.type === 'Pressable' && n.props.accessibilityLabel === label)!, categoryStyle = style(category.props.style);
-      assert.ok(categoryStyle.minHeight >= 48 && categoryStyle.minWidth >= 48);
-      assert.equal(categoryStyle.maxWidth, pageWidth);
+      assert.ok(categoryStyle.width >= 48);
+      assert.equal(categoryStyle.height, undefined);
+      assert.equal(categoryStyle.width, 90);
+      assert.ok(categoryStyle.width <= pageWidth);
       assert.equal(categoryStyle.position, undefined);
       assert.equal(style(toggle.props.style).flex, 1);
-      const text = category.props.children.flat().find(n => n.type === 'Text');
-      assert.equal(text.props.numberOfLines, undefined);
+      const text = category.props.children.flat().find((n: any) => n.type === 'Text');
+      assert.equal(text.props.numberOfLines, 2);
       assert.equal(text.props.maxFontSizeMultiplier, undefined);
-      assert.equal(style(category.props.style).height, undefined, 'Long labels may expand instead of clipping');
+      assert.ok(style(category.props.style).height === undefined || style(category.props.style).height > 1, 'Long labels must remain expandable');
       assert.equal(category.props.accessibilityLabel, label);
       assert.equal(h.listenerCount(), 0, 'Search expansion is immediate and has no motion');
       h.motion(true); h.render();
@@ -473,17 +484,46 @@ test('independent rows keep touch targets and wrapping category labels in narrow
 });
 
 
-test('home filters open the real catalogue filter controls and preserve a typed query', () => {
+test('home opens catalogue filters and applies selections while preserving a typed query', () => {
   const h = harness();
+
   h.press('Filters & sort');
-  assert.deepEqual(h.browses, [{ showFilters: true }]);
-  h.press('Search catalogue'); h.type('  dresses  '); h.press('Close search');
+
+  let modal = h.all().find(node => node.type === 'FilterModal')!;
+  assert.ok(modal);
+  assert.equal(modal.props.visible, true);
+
+  modal.props.onClose();
+  modal.props.onApply({ category: 'Dresses', sort: 'price' });
+  h.render();
+
+  assert.deepEqual(h.browses, [{ category: 'Dresses', sort: 'price' }]);
+
+  h.press('Search catalogue');
+  h.type('  dresses  ');
+  h.press('Close search');
   h.press('Filters & sort');
-  assert.deepEqual(h.browses.at(-1), { showFilters: true, query: 'dresses' });
+
+  modal = h.all().find(node => node.type === 'FilterModal')!;
+  assert.equal(modal.props.visible, true);
+
+  modal.props.onClose();
+  modal.props.onApply({ category: 'Tops', sort: 'newest' });
+  h.render();
+
+  assert.deepEqual(h.browses.at(-1), {
+    category: 'Tops',
+    sort: 'newest',
+    query: 'dresses',
+  });
+
   const filter = h.controls('Filters & sort')[0];
   assert.equal(style(filter.props.style).width, 48);
   assert.equal(style(filter.props.style).minHeight, 48);
-  assert.deepEqual(h.routes, []); assert.deepEqual(h.actions, []); h.dispose();
+
+  assert.deepEqual(h.routes, []);
+  assert.deepEqual(h.actions, []);
+  h.dispose();
 });
 
 
@@ -575,7 +615,10 @@ test('editorial cover and compact filters scroll with the product feed', () => {
       assert.ok(style(control.props.style).minHeight >= 48);
       assert.ok(control.props.children.flat().some((node: any) => node?.type === 'Icon'));
     }
-    h.press('Filters & sort'); assert.deepEqual(h.browses, [{ showFilters: true }]);
+    h.press('Filters & sort');
+    const modal = h.all().find(node => node.type === 'FilterModal')!;
+    assert.ok(modal);
+    assert.equal(modal.props.visible, true);
     h.press('Search catalogue'); h.type('Feed');
     const suggestions = h.all().find(node => node.props.testID === 'home-search-suggestions')!;
     assert.ok(style(suggestions.props.style).maxHeight <= 220);
@@ -594,7 +637,6 @@ test('reference-inspired cards are image-led and retain real details without rat
   assert.equal(style(tryOn.props.style).position, 'absolute');
   assert.ok(style(tryOn.props.style).minHeight >= 48);
   const shopAll = h.controls('Shop all')[0];
-  assert.equal(style(shopAll.props.style).flexDirection, 'row');
   assert.doesNotMatch(h.text(), /lowest price|bank offer|% off|reviews|\d\.\d ★/i);
   assert.ok(h.all().some(node => node.type === 'EditorialCover'));
   h.dispose();

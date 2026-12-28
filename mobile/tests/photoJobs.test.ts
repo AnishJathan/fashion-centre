@@ -5,6 +5,7 @@ import {
   reserveSubmission,
   pollJob,
   validJobId,
+  tryOnLimitMessage,
 } from "../src/photo/jobs.ts";
 import { createTryOnSession, verifyProfileAccount } from "../src/profileSession.ts";
 const sleep = async () => {};
@@ -117,7 +118,7 @@ test("reservation is synchronous and blocks concurrent instances before prefligh
 import fs from "node:fs";
 import ts from "typescript";
 function submissionHarness(
-  outcome: "succeeded" | "failed" | "timeout" | "local-error" | "download-error" | "unauthorized",
+  outcome: "succeeded" | "failed" | "timeout" | "local-error" | "download-error" | "unauthorized" | "upload-error",
 ) {
   const source = ts.createSourceFile(
     "AccountScreens.tsx",
@@ -165,6 +166,7 @@ function submissionHarness(
     download: { current: null },
     pendingSubmissions,
     reserveSubmission,
+    tryOnLimitMessage,
     validJobId,
     MAX_PHOTO_BYTES: 10 * 1024 * 1024,
     setBusy: () => {},
@@ -197,6 +199,7 @@ function submissionHarness(
     apiFetch: async (path: string) => {
       if (path === "/api/auth/me") return { ok: true, status: 200, json: async () => ({ id: "account-a" }) };
       posts++;
+      if (outcome === "upload-error") return Response.json({code:"try_on_upload_failed"}, {status:503});
       return {
         ok: outcome !== "unauthorized",
         status: outcome === "unauthorized" ? 401 : 200,
@@ -224,6 +227,7 @@ test("screen enables explicit retry only after definite safe outcomes", async ()
     "succeeded",
     "failed",
     "local-error",
+    "upload-error",
     "unauthorized",
   ] as const) {
     const h = submissionHarness(outcome);

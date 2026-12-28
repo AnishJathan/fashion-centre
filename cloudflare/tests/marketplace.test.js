@@ -298,12 +298,15 @@ test('saved gallery photo and a garment generate an owner-only job and JPEG resu
   const files=[];
   const predictionStarted = Promise.withResolvers();
   const allowPrediction = Promise.withResolvers();
+  let rejectUpload = true;
+  let statusReads = 0;
   let generations = 0;
   t.mock.method(globalThis,'fetch',async (address,options)=>{
     const url=new URL(address);
     assert.equal(url.origin,'https://api.pruna.ai');
     assert.equal(options.headers.apikey,'test');
     if(url.pathname==='/v1/files'){
+      if (rejectUpload) return new Response(null, {status: 403});
       const image=options.body.get('content');assert.ok(image.size>0);
       files.push(image.name);return Response.json({urls:{get:url.origin+'/v1/files/'+image.name}});
     }
@@ -316,11 +319,19 @@ test('saved gallery photo and a garment generate an owner-only job and JPEG resu
       await allowPrediction.promise;
       return Response.json({id:'test-job'});
     }
-    if(url.pathname==='/v1/predictions/status/test-job')return Response.json({status:'succeeded',generation_url:'/v1/predictions/delivery/test/result.jpg'});
+    if (url.pathname === '/v1/predictions/status/test-job') {
+      if (++statusReads === 1) return new Response(null, {status: 401});
+      return Response.json({status:'succeeded',generation_url:'/v1/predictions/delivery/test/result.jpg'});
+    }
     assert.equal(url.pathname,'/v1/predictions/delivery/test/result.jpg');
     return new Response(garment,{headers:{'Content-Type':'image/jpeg'}});
   });
   const generate = image => call('/api/try-on/me',{method:'POST',body:form('garment',image)});
+  const rejected = await generate(garment);
+  assert.equal(rejected.status, 503);
+  assert.equal((await rejected.json()).code, 'try_on_upload_failed');
+  assert.equal(generations, 0);
+  rejectUpload = false;
   const starting=generate(garment);
   await Promise.race([predictionStarted.promise, starting.then(() => assert.fail('Prediction did not start.'))]);
   try {
@@ -338,6 +349,8 @@ test('saved gallery photo and a garment generate an owner-only job and JPEG resu
   assert.equal((await generate(person)).status,429);
   assert.equal(generations,1);
   assert.equal((await (await call(job)).json()).status,'succeeded');
+  assert.equal(statusReads, 2);
+  assert.equal(generations, 1);
   const result=await call(job+'/result');
   assert.equal(result.headers.get('Content-Type'),'image/jpeg');
   assert.equal((await result.arrayBuffer()).byteLength,garment.length);

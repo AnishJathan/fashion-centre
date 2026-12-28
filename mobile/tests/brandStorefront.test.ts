@@ -30,12 +30,20 @@ function harness(products = catalogue, brandId = 'atelier', width = 390, fontSca
     './state': { useApp: () => app }, './brandExperience': experience,
     './ui': { Button: 'Button', Icon: 'Icon', Photo: 'Photo', usePalette: () => experience.brandExperience(brandId, 'light').palette },
     './ShoppingComponents': { ProductGrid: 'ProductGrid', ShoppingEmpty: 'ShoppingEmpty' },
+    './CommerceHome.tsx': { HomeProductCard: 'HomeProductCard' },
   };
   const module = { exports: {} as any };
   new Function('require', 'module', 'exports', source)((name: string) => { assert.ok(name in imports, `Unexpected import: ${name}`); return imports[name]; }, module, module.exports);
   const render = () => { index = 0; tree = module.exports.BrandStorefront({ brand, navigate: (route: any) => routes.push(route), scrollTo: (y: number) => scrolls.push(y) }); };
   const all = () => nodes(tree);
-  const find = (label: string) => all().find(n => n.props.accessibilityLabel === label || n.props.label === label || n.type === 'Pressable' && content(n) === label);
+  const find = (label: string) =>
+  all().find(
+    (n) =>
+      n.props.accessibilityLabel === label ||
+      n.props.label === label ||
+      n.props.action === label ||
+      content(n) === label,
+  );
   const press = (label: string) => { const item = find(label); assert.ok(item, `Missing ${label}`); item.props.onPress(); render(); };
   const type = (value: string) => { all().find(n => n.type === 'TextInput').props.onChangeText(value); render(); };
   render();

@@ -1,11 +1,13 @@
 
-module.exports = ({ config }) => ({
+export default ({ config }) => ({
   ...config,
 
   ios: {
     ...config.ios,
     googleServicesFile:
       process.env.GOOGLE_SERVICES_IOS ||
+      process.env.GOOGLE_SERVICES_INFO_PLIST ||
+      process.env.GOOGLE_SERVICE_INFO_PLIST ||
       config.ios.googleServicesFile,
   },
 

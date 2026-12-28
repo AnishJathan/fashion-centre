@@ -37,7 +37,13 @@ function harness(route: Route, dark = false, canGoBack = false) {
     '@react-navigation/native-stack': { createNativeStackNavigator: () => ({ Navigator: 'Stack', Screen: 'StackScreen' }) },
     'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider', useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) },
     'expo-font': { useFonts: () => [true, null] }, './src/Motion': { MotionProvider: 'MotionProvider', useReducedMotion: () => false },
-    'expo-status-bar': { StatusBar: 'StatusBar' }, 'expo-linking': {},
+    'expo-status-bar': { StatusBar: 'StatusBar' },
+    'expo-linking': {},
+    'react-native-svg': {
+      __esModule: true,
+      default: 'Svg',
+      Path: 'Path',
+    },
     './src/state': { AppProvider: 'AppProvider', useApp: () => app },
     './src/core/api': {
         apiFetch: async () => ({
@@ -155,7 +161,7 @@ test('one compact header replaces duplicate brand bars and retains reachable exi
 test('global shell combines Bag and Orders and exposes exactly four dock controls', () => {
   const h = harness({ name: 'home' });
   assert.deepEqual(h.all().filter(n => n.props.accessibilityRole === 'tab').map(n => n.props.accessibilityLabel), ['Discover', 'Try on', 'Bag, 7 pieces', 'Profile']);
-  assert.equal(h.all().filter(n => n.type === 'Pressable').length, 4);
+  assert.equal(h.all().filter(n => n.props.accessibilityRole === 'tab').length, 4);
   assert.equal(h.all().some(n => n.props.testID === 'bottom-tab-orders'), false);
   h.dispose();
 });

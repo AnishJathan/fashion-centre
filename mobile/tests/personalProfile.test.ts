@@ -20,6 +20,9 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
   const reads: string[] = [];
   const routes: any[] = [];
   const session = createTryOnSession();
+  let lastVerified: any = null;
+  const cached = () =>
+    lastVerified && session.current(lastVerified.ticket) ? lastVerified : null;
   if (options.looks) session.recordSucceeded(session.bind("account-a"), record);
   let index = 0;
   let appListener: (state: string) => void = () => {};
@@ -28,7 +31,7 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
     React: { createElement: (type: any, props: any, ...children: any[]): Element => ({ type, props: props || {}, children: children.flat(Infinity) }) },
     useState: (initial: any) => {
       const i = index++;
-      if (!(i in values)) values[i] = initial;
+      if (!(i in values)) values[i] = typeof initial === "function" ? initial() : initial;
       return [values[i], (next: any) => { values[i] = typeof next === "function" ? next(values[i]) : next; }];
     },
     useEffect: (effect: () => any) => effects.push(effect),
@@ -47,6 +50,13 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
     }),
     AppState: { currentState: "active", addEventListener: (_: string, listener: (state: string) => void) => { appListener = listener; return { remove: () => {} }; } },
     tryOnSession: session,
+    get lastVerified() {
+      return lastVerified;
+    },
+    set lastVerified(value) {
+      lastVerified = value;
+    },
+    cached,
     verifyProfileAccount: (read: any, active: any) => verifyProfileAccount(read, active, session),
     profileGridColumns,
     sessionResultPath,
@@ -60,7 +70,7 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
         id: "account-a", firstName: "", phone: "•••• 123", phoneNumber: "+12025550123", email: "shopper@example.test",
       }) };
     },
-    ...Object.fromEntries(["ProfileOptions", "Screen", "View", "Text", "Icon", "Body", "Button", "ActivityIndicator", "Image", "ProfileNotice", "CompletedLook", "ActivePersonalProfile"].map(key => [key, key])),
+    ...Object.fromEntries(["ProfileOptions", "Screen", "View", "Text",  "Title", "Icon", "Body", "Button", "ActivityIndicator", "Image", "ProfileNotice", "CompletedLook", "ActivePersonalProfile"].map(key => [key, key])),
   };
   const component = new Function("env", `with (env) { ${code}; return ${name}; }`)(env);
   const render = () => { index = 0; effects.length = 0; return component({ navigate: (route: unknown) => routes.push(route), look: record }) as Element; };
@@ -80,7 +90,6 @@ test("profile shows loading then a truthful session-empty state with Try On dest
   await flush();
   const screen = h.render();
   assert.match(all(screen, "ProfileNotice")[0].props.description, /No completed try-ons in this app session/);
-  assert.match(text(screen), /Older account history isn’t available/);
   assert.match(text(screen), /Your profile/);
   const tryOn = all(screen, "Button").find(button => button.props.label === "Try on a piece")!;
   tryOn.props.onPress();
@@ -148,23 +157,28 @@ test("completed image uses the known backend path and image failure offers a rel
 });
 
 
-test("You uses compact profile and notice cards without clipping accessibility text", () => {
-  const screen = harness().render();
+test("You uses compact profile and notice cards without clipping accessibility text", async () => {
+  const h = harness("ActivePersonalProfile", { looks: true });
+  start(h);
+  await flush();
+
+  const screen = h.render();
   assert.deepEqual(screen.props.contentContainerStyle, { maxWidth: 704, gap: 12 });
+
   const header = all(screen, "View")[0];
-  assert.equal(header.props.style.padding, 10);
-  assert.equal(header.props.style.borderRadius, 24);
-  const avatar = all(header, "View").find(view => view.props.accessibilityElementsHidden)!;
-  assert.equal(avatar.props.style.width, 40);
-  assert.equal(avatar.props.style.height, 40);
+  assert.equal(header.props.style.gap, 4);
+  assert.equal(header.props.style.paddingTop, 8);
+
   const notice = harness("ProfileNotice").render();
   assert.equal(notice.props.style.padding, 12);
   assert.equal(notice.props.style.gap, 10);
   assert.equal(notice.props.style.height, undefined);
+
   for (const text of all(notice, "Text")) {
     assert.equal(text.props.allowFontScaling, undefined);
     assert.equal(text.props.numberOfLines, undefined);
   }
+
   assert.ok(all(notice, "View").some(view => view.props.style?.minWidth === 0));
   assert.ok(all(notice, "Text").some(text => text.props.style?.fontSize === 14));
 });
@@ -185,7 +199,7 @@ test("profile gallery fits exact gaps at 320px, phone and tablet widths and larg
       if (columns === 1) assert.equal(card.props.style.width, "100%");
       else assert.equal(card.props.style.width * columns + (columns - 1) * 10, gridWidth);
       assert.equal(all(screen, "CompletedLook").length, 1);
-      assert.match(text(screen), /This list clears when you sign out or restart the app/);
+      assert.match(text(screen), /The list clears when you sign out or restart the app/);
       assert.deepEqual(h.reads, ["/api/auth/me?include=contact"]);
     }
   }

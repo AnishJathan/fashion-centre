@@ -259,3 +259,21 @@ test("preserves original order when products have equal scores", () => {
   assert.equal(results[0].product.id, "first");
   assert.equal(results[1].product.id, "second");
 });
+
+test("quiz choices rank items from Shopify collections without matching styling suggestions", () => {
+  const products = [
+    createProduct({name: "High Top Sneakers", category: "Other"}),
+    createProduct({name: "Linen Shirt", category: "Quiet Afternoon Silhouettes", description: "Pair with sneakers"}),
+    createProduct({name: "Classic Office Blazer", category: "The Executive Foundation"}),
+  ];
+  const preferences = emptyStylePreferences();
+  preferences.categories = ["Shoes"];
+  assert.equal(matchProducts(products, preferences)[0].product.name, "High Top Sneakers");
+  preferences.categories = ["Tops / Shirts"];
+  assert.equal(matchProducts(products, preferences)[0].product.name, "Linen Shirt");
+  preferences.categories = [];
+  preferences.occasions = ["Office / Work"];
+  preferences.styles = ["Minimal / Simple"];
+  assert.equal(matchProducts(products, preferences)[0].score, 20);
+  assert.equal(matchProducts(products, preferences)[0].product.name, "Classic Office Blazer");
+});

@@ -24,14 +24,14 @@ export const palettes = {
     background: "#F8F5EE", surface: "#FFFCF6", text: "#28231E", muted: "#64594E",
     accent: "#934124", onAccent: "#FFF9EF", line: "#D9CFC1", controlLine: "#877665",
     tint: "#EEE4D6", error: "#932F2A", errorSurface: "#F9E9E4", success: "#365B42",
-    disabled: "#E6DED1", cover: "#EADFCD", coverInk: "#30261D", coverMuted: "#645445",
+    disabled: "#E6DED1", header: "#EADFCD", cover: "#EADFCD", coverInk: "#30261D", coverMuted: "#645445",
     dock: "#332B25", dockLine: "#50443A", dockText: "#DED2C6", dockSelected: "#F5D7B6", dockSelectedInk: "#402A1C",
   },
   dark: {
     background: "#1A1815", surface: "#24211D", text: "#F8F1E6", muted: "#C3B6A5",
     accent: "#F3AC85", onAccent: "#301C13", line: "#4B4238", controlLine: "#978775",
     tint: "#352E26", error: "#FFB3A7", errorSurface: "#462B26", success: "#B2D1AC",
-    disabled: "#3A342C", cover: "#342A22", coverInk: "#FAEEDF", coverMuted: "#D5C0AA",
+    disabled: "#3A342C", header: "#342A22", cover: "#342A22",coverInk: "#FAEEDF", coverMuted: "#D5C0AA",
     dock: "#302923", dockLine: "#635549", dockText: "#DFD3C6", dockSelected: "#F1BD95", dockSelectedInk: "#39251A",
   },
 } as const;
