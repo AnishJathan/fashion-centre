@@ -17,6 +17,7 @@
     },
     "production": {
       "extends": "base",
+      "environment": "production",
       "distribution": "store",
       "autoIncrement": true
     },

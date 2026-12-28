@@ -1,4 +1,3 @@
-
 import {
   getMessaging,
   getToken,
@@ -14,7 +13,10 @@ import { Platform } from 'react-native';
 const PUSH_TOKEN_KEY = 'fc.notifications.fcm.v1';
 const MARKETING_TOPIC = 'marketing';
 
-const messagingInstance = getMessaging();
+// Firebase is only touched when needed, never while the app is loading.
+function messagingInstance() {
+  return getMessaging();
+}
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -82,19 +84,19 @@ export async function registerForPushNotifications(): Promise<string> {
     throw new Error('Notification permission was not granted.');
   }
 
-  const fcmToken = await getToken(messagingInstance);
+  const fcmToken = await getToken(messagingInstance());
 
   if (!fcmToken) {
     throw new Error('Could not generate an FCM device token.');
   }
 
   try {
-    await subscribeToTopic(messagingInstance, MARKETING_TOPIC);
+    await subscribeToTopic(messagingInstance(), MARKETING_TOPIC);
     await AsyncStorage.setItem(PUSH_TOKEN_KEY, fcmToken);
     return fcmToken;
   } catch (error) {
     try {
-      await unsubscribeFromTopic(messagingInstance, MARKETING_TOPIC);
+      await unsubscribeFromTopic(messagingInstance(), MARKETING_TOPIC);
     } catch {
       // Preserve the original registration error.
     }
@@ -107,13 +109,13 @@ export async function registerForPushNotifications(): Promise<string> {
 export async function unregisterPushNotifications(
   _fcmToken: string
 ): Promise<void> {
-  await unsubscribeFromTopic(messagingInstance, MARKETING_TOPIC);
+  await unsubscribeFromTopic(messagingInstance(), MARKETING_TOPIC);
   await AsyncStorage.removeItem(PUSH_TOKEN_KEY);
 }
 
 export async function unregisterStoredPushNotifications(): Promise<void> {
   try {
-    await unsubscribeFromTopic(messagingInstance, MARKETING_TOPIC);
+    await unsubscribeFromTopic(messagingInstance(), MARKETING_TOPIC);
   } catch (error) {
     // Keep the saved token if unsubscribe fails so the failure is visible.
     throw error;
@@ -123,36 +125,46 @@ export async function unregisterStoredPushNotifications(): Promise<void> {
 }
 
 export function listenForForegroundNotifications() {
-  return onMessage(messagingInstance, async remoteMessage => {
-    const title = remoteMessage.notification?.title;
-    const body = remoteMessage.notification?.body;
+  try {
+    return onMessage(messagingInstance(), async remoteMessage => {
+      const title = remoteMessage.notification?.title;
+      const body = remoteMessage.notification?.body;
 
-    if (!title && !body) {
-      return;
-    }
+      if (!title && !body) {
+        return;
+      }
 
-    await Notifications.scheduleNotificationAsync({
-      content: {
-        title: title ?? 'Fashion Centre',
-        body: body ?? '',
-        sound: 'default',
-      },
-      trigger: null,
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: title ?? 'Fashion Centre',
+          body: body ?? '',
+          sound: 'default',
+        },
+        trigger: null,
+      });
     });
-  });
+  } catch (error) {
+    console.warn('Could not start foreground notifications:', error);
+    return () => {};
+  }
 }
 
 export function listenForTokenRefresh() {
-  return onTokenRefresh(messagingInstance, async newToken => {
-    try {
-      const savedToken = await getStoredPushToken();
+  try {
+    return onTokenRefresh(messagingInstance(), async newToken => {
+      try {
+        const savedToken = await getStoredPushToken();
 
-      if (!savedToken) return;
+        if (!savedToken) return;
 
-      await subscribeToTopic(messagingInstance, MARKETING_TOPIC);
-      await AsyncStorage.setItem(PUSH_TOKEN_KEY, newToken);
-    } catch (error) {
-      console.warn('Could not refresh the marketing notification token:', error);
-    }
-  });
+        await subscribeToTopic(messagingInstance(), MARKETING_TOPIC);
+        await AsyncStorage.setItem(PUSH_TOKEN_KEY, newToken);
+      } catch (error) {
+        console.warn('Could not refresh the marketing notification token:', error);
+      }
+    });
+  } catch (error) {
+    console.warn('Could not start token refresh listener:', error);
+    return () => {};
+  }
 }
