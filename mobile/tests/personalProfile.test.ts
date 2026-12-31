@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { createTryOnSession, profileGridColumns, sessionResultPath, verifyProfileAccount } from "../src/profileSession.ts";
+import { createTryOnSession, profileGridColumns, verifyProfileAccount } from "../src/profileSession.ts";
 import { matchProducts } from "../src/styleMatching.ts";
 import { emptyStylePreferences } from "../src/styleAnalysis.ts";
 
@@ -19,6 +19,15 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
   const effects: (() => any)[] = [];
   const reads: string[] = [];
   const routes: any[] = [];
+  const resultLoads: { jobId: string; ticket: any; retry: number }[] = [];
+  let imageLoadEnds = 0;
+  let imageLoadErrors = 0;
+  const resultLoadEnd = () => {
+    imageLoadEnds++;
+  };
+  const resultLoadError = () => {
+    imageLoadErrors++;
+  };
   const session = createTryOnSession();
   let lastVerified: any = null;
   const cached = () =>
@@ -59,8 +68,19 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
     cached,
     verifyProfileAccount: (read: any, active: any) => verifyProfileAccount(read, active, session),
     profileGridColumns,
-    sessionResultPath,
     apiUrl: (path: string) => "https://configured.example" + path,
+    useAuthenticatedTryOnResult: (jobId: string, ticket: any, retry = 0) => {
+      resultLoads.push({ jobId, ticket, retry });
+      return {
+        uri: ticket && session.current(ticket)
+          ? "file:///cache/authenticated-result.jpg"
+          : null,
+        loading: false,
+        error: null,
+        onLoadEnd: resultLoadEnd,
+        onLoadError: resultLoadError,
+      };
+    },
     apiFetch: async (path: string, init: any) => {
       reads.push(path);
       assert.equal(init.cache, "no-store");
@@ -73,8 +93,8 @@ function harness(name = "ActivePersonalProfile", options: { signedOut?: boolean;
     ...Object.fromEntries(["ProfileOptions", "Screen", "View", "Text",  "Title", "Icon", "Body", "Button", "ActivityIndicator", "Image", "ProfileNotice", "CompletedLook", "ActivePersonalProfile"].map(key => [key, key])),
   };
   const component = new Function("env", `with (env) { ${code}; return ${name}; }`)(env);
-  const render = () => { index = 0; effects.length = 0; return component({ navigate: (route: unknown) => routes.push(route), look: record }) as Element; };
-  return { render, effects, session, reads, routes, release: () => release(), background: () => appListener("background"), active: () => appListener("active") };
+  const render = (extra: Record<string, unknown> = {}) => { index = 0; effects.length = 0; return component({ navigate: (route: unknown) => routes.push(route), look: record, ...extra }) as Element; };
+  return { render, effects, session, reads, routes, resultLoads, resultLoadEnd, resultLoadError, imageLoadEnds: () => imageLoadEnds, imageLoadErrors: () => imageLoadErrors, release: () => release(), background: () => appListener("background"), active: () => appListener("active") };
 }
 const all = (tree: Element, type: string): Element[] => [tree.type === type ? tree : null, ...tree.children.flatMap(child => child && typeof child === "object" ? all(child, type) : [])].filter(Boolean) as Element[];
 const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
@@ -141,18 +161,31 @@ test("backgrounding removes private views, interrupted checks cannot revive resu
   assert.equal(harness("PersonalProfile", { focused: false }).render().type, "View");
 });
 
-test("completed image uses the known backend path and image failure offers a reload without generation", () => {
+test("completed image uses an authenticated local file and image failure offers reload", () => {
   const h = harness("CompletedLook");
-  let screen = h.render();
+  const ticket = h.session.bind("account-a");
+  let screen = h.render({ ticket });
   const image = all(screen, "Image")[0];
-  assert.equal(image.props.source.uri, "https://configured.example/api/try-on/completed-job/result");
+  assert.equal(image.props.source.uri, "file:///cache/authenticated-result.jpg");
   assert.equal(image.props.source.cache, "reload");
+  assert.equal(image.props.onLoadEnd, h.resultLoadEnd);
+  image.props.onLoadEnd();
+  assert.equal(h.imageLoadEnds(), 1);
+  assert.deepEqual(h.resultLoads.at(-1), {
+    jobId: record.jobId,
+    ticket,
+    retry: 0,
+  });
   image.props.onError();
+  assert.equal(h.imageLoadErrors(), 1);
   screen = h.render();
   assert.match(text(screen), /This result is unavailable/);
   assert.equal(all(screen, "Image").length, 0);
   all(screen, "Button")[0].props.onPress();
-  assert.equal(all(h.render(), "Image").length, 1);
+  screen = h.render({ ticket });
+  assert.equal(all(screen, "Image").length, 1);
+  assert.equal(all(screen, "Image")[0].props.onLoadEnd, h.resultLoadEnd);
+  assert.equal(h.resultLoads.at(-1)?.retry, 1);
   assert.deepEqual(h.reads, []);
 });
 

@@ -19,8 +19,11 @@ export function validatePhotoHeader(
   else if (jpeg) detectedType = "image/jpeg";
   else if (webp) detectedType = "image/webp";
 
-  const type = declaredType ?? detectedType;
-  if (type === undefined || !["image/jpeg", "image/png", "image/webp"].includes(type))
+  const supportedTypes = ["image/jpeg", "image/png", "image/webp"];
+  const type = supportedTypes.includes(declaredType ?? "")
+    ? declaredType
+    : detectedType;
+  if (type === undefined || !supportedTypes.includes(type))
     throw new Error(
       "Choose a JPEG, PNG or WebP photo. HEIC, SVG and other formats are not supported in this local preview.",
     );

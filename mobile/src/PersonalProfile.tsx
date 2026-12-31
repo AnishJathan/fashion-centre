@@ -4,20 +4,20 @@ import { Text } from "./Typography";
 import { ActivityIndicator, AppState, Image, View, useWindowDimensions } from "react-native";
 import { ProfileOptions } from "./ProfileOptions";
 import type { Route } from "./navigation";
-import { apiFetch, apiUrl } from "./core/api";
+import { apiFetch } from "./core/api";
 import { Badge, Body, Button, Card, Heading, Icon, Screen, Title, usePalette } from "./ui";
 import { matchProducts } from "./styleMatching";
 import { ProductGrid } from "./ShoppingComponents";
 import { useApp } from "./state";
 import {
   profileGridColumns,
-  sessionResultPath,
   tryOnSession,
   verifyProfileAccount,
   type AccountTicket,
   type ProfileAccount,
   type SessionLook,
 } from "./profileSession";
+import { useAuthenticatedTryOnResult } from "./photo/useAuthenticatedTryOnResult";
 
 type Props = { navigate: (route: Route) => void };
 type Verified = { account: ProfileAccount; ticket: AccountTicket };
@@ -237,7 +237,7 @@ const ready = phase === "ready" && !!verified && tryOnSession.current(verified.t
             <Button label="New try-on" secondary icon="plus" onPress={() => navigate({ name: "prepare" })} />
           </View>
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 10 }}>
-            {looks.map((look) => <View key={look.jobId} style={{ width: cardWidth }}><CompletedLook look={look} /></View>)}
+            {looks.map((look) => <View key={look.jobId} style={{ width: cardWidth }}><CompletedLook look={look} ticket={verified?.ticket ?? null} /></View>)}
           </View>
         </View>
       )}
@@ -315,31 +315,42 @@ function ProfileNotice({ title, description, icon, children }: React.PropsWithCh
   </View>;
 }
 
-function CompletedLook({ look }: { look: SessionLook }) {
+function CompletedLook({
+  look,
+  ticket,
+}: {
+  look: SessionLook;
+  ticket: AccountTicket | null;
+}) {
   const p = usePalette();
-  const [loading, setLoading] = useState(true);
+  const [imageLoading, setImageLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
-  // Build only the known backend result path from a genuinely completed job ID.
-  // Client account scoping does not fix the legacy server's missing ownership enforcement.
-  let uri = "";
-  try { uri = apiUrl(sessionResultPath(look.jobId)); } catch {}
+  const resultImage = useAuthenticatedTryOnResult(look.jobId, ticket, retry);
+  const loading =
+    resultImage.loading || (!!resultImage.uri && imageLoading && !failed);
+  const failedResult =
+    failed || !!resultImage.error || (!resultImage.uri && !resultImage.loading);
   return <View style={{ borderRadius: 24, borderWidth: 1, borderColor: p.line, backgroundColor: p.surface, overflow: "hidden" }}>
     <View style={{ aspectRatio: 3 / 4, backgroundColor: p.tint }}>
-      {!failed && !!uri && <Image
-        key={retry}
-        source={{ uri, cache: "reload" }}
+      {!failedResult && !!resultImage.uri && <Image
+        key={`${retry}:${resultImage.uri}`}
+        source={{ uri: resultImage.uri, cache: "reload" }}
         resizeMode="contain"
         accessibilityLabel={`Your generated try-on: ${look.productName}`}
         style={{ width: "100%", height: "100%" }}
-        onLoadStart={() => setLoading(true)}
-        onLoad={() => setLoading(false)}
-        onError={() => { setFailed(true); setLoading(false); }}
+        onLoadStart={() => setImageLoading(true)}
+        onLoad={() => setImageLoading(false)}
+        onLoadEnd={resultImage.onLoadEnd}
+        onError={() => {
+          resultImage.onLoadError();
+          setFailed(true);
+        }}
       />}
-      {(failed || !uri) ? <View style={{ position: "absolute", inset: 0, gap: 10, padding: 10, alignItems: "center", justifyContent: "center" }}>
+      {failedResult ? <View style={{ position: "absolute", inset: 0, gap: 10, padding: 10, alignItems: "center", justifyContent: "center" }}>
         <Icon name="image" size={24} color={p.muted} />
         <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: "center" }}>This result is unavailable.</Text>
-        <Button label="Reload image" secondary onPress={() => { setFailed(false); setLoading(true); setRetry((value) => value + 1); }} />
+        <Button label="Reload image" secondary onPress={() => { setFailed(false); setImageLoading(true); setRetry((value) => value + 1); }} />
       </View> : loading && <View style={{ position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", backgroundColor: p.tint }}>
         <ActivityIndicator color={p.accent} accessibilityLabel="Loading completed try-on" />
       </View>}

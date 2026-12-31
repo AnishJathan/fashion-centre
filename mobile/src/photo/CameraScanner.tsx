@@ -1,13 +1,13 @@
 import { runCaptureStep, shouldStopScanner } from "./scanSession";
 import React, { useEffect, useRef, useState } from "react";
 import { Text } from "../Typography";
-import { AppState, View, useWindowDimensions } from "react-native";
+import { AppState, Modal, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as FS from "expo-file-system/legacy";
-import { metrics, pageLayout } from "../design";
+import { metrics } from "../design";
 import { Button, usePalette } from "../ui";
-import { AccountNotice, AccountSection } from "../AccountUI";
-import { cameraStageHeight } from "./layout";
+import { AccountNotice } from "../AccountUI";
 import {
   analyzePhoto,
   hasNativeVision,
@@ -25,16 +25,14 @@ export function CameraScanner({
   onCancel: () => void;
 }) {
   const p = usePalette(),
+    insets = useSafeAreaInsets(),
     [permission, requestPermission] = useCameraPermissions();
   const [ready, setReady] = useState(false),
     [message, setMessage] = useState("Starting camera…"),
     [failed, setFailed] = useState(false),
     [permissionState, setPermissionState] = useState(
       permission?.granted ? "granted" : "requesting",
-    ),
-    [stageWidth, setStageWidth] = useState(0);
-  const { width, height, fontScale } = useWindowDimensions();
-  const estimatedStageWidth = pageLayout(width, fontScale).contentWidth - metrics.gap * 2;
+    );
   const camera = useRef<CameraView>(null),
     accepted = useRef(onAccepted),
     cancel = useRef(onCancel);
@@ -128,68 +126,81 @@ export function CameraScanner({
     };
   }, [ready, permission?.granted, failed]);
   return (
-    <View style={{ gap: metrics.gap }}>
-      <AccountSection
-        title="Full-body scan"
-        description="Stand 2–3 steps back. Keep your head and feet visible, then hold still."
-      />
-      {!hasNativeVision ? (
-        <AccountNotice
-          title="Scanner unavailable"
-          message={visionUnavailableMessage}
-        />
-      ) : permission?.granted && !failed ? (
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={onCancel}
+    >
+      <View
+        accessibilityViewIsModal
+        style={{ flex: 1, backgroundColor: "#000000" }}
+      >
+        {hasNativeVision && permission?.granted && !failed && (
+          <>
+            <CameraView
+              ref={camera}
+              facing="front"
+              mode="picture"
+              mirror={false}
+              style={{ flex: 1 }}
+              onCameraReady={() => setReady(true)}
+              onMountError={() => {
+                setFailed(true);
+                setMessage(
+                  "The camera could not start. Close the scanner and choose a photo instead.",
+                );
+              }}
+            />
+            <View
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={{
+                position: "absolute",
+                top: "13%",
+                bottom: "8%",
+                left: "22%",
+                right: "22%",
+                borderWidth: 2,
+                borderColor: "rgba(255,255,255,0.85)",
+                borderStyle: "dashed",
+                borderRadius: 70,
+              }}
+            />
+          </>
+        )}
         <View
-          onLayout={(event) => setStageWidth(event.nativeEvent.layout.width)}
+          pointerEvents="none"
           style={{
-            height: cameraStageHeight(stageWidth || estimatedStageWidth, height),
-            borderRadius: metrics.cardRadius,
-            overflow: "hidden",
-            backgroundColor: "#17131E",
+            position: "absolute",
+            top: insets.top + metrics.gap,
+            left: metrics.gap,
+            right: metrics.gap,
+            gap: metrics.compactGap,
           }}
         >
-          <CameraView
-            ref={camera}
-            facing="front"
-            mode="picture"
-            mirror={false}
-            style={{ flex: 1 }}
-            onCameraReady={() => setReady(true)}
-            onMountError={() => {
-              setFailed(true);
-              setMessage(
-                "The camera could not start. Close the scanner and choose a photo instead.",
-              );
-            }}
-          />
-          <View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
+          <Text
             style={{
-              position: "absolute",
-              top: "13%",
-              bottom: "8%",
-              left: "22%",
-              right: "22%",
-              borderWidth: 2,
-              borderColor: "rgba(255,255,255,0.85)",
-              borderStyle: "dashed",
-              borderRadius: 70,
-            }}
-          />
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              top: metrics.compactGap,
-              left: metrics.compactGap,
-              right: metrics.compactGap,
-              alignItems: "center",
+              color: "#FFFFFF",
+              fontSize: 19,
+              lineHeight: 25,
+              fontWeight: "700",
             }}
           >
+            Full-body scan
+          </Text>
+          <Text style={{ color: "#FFFFFF", fontSize: 14, lineHeight: 20 }}>
+            Stand 2–3 steps back. Keep your head and feet visible, then hold
+            still.
+          </Text>
+          {hasNativeVision && permission?.granted && !failed && (
             <Text
               style={{
+                alignSelf: "flex-start",
+                overflow: "hidden",
                 color: "#FFFFFF",
                 backgroundColor: "rgba(23,19,30,0.8)",
                 paddingHorizontal: 12,
@@ -197,34 +208,64 @@ export function CameraScanner({
                 borderRadius: 16,
                 fontSize: 12,
                 fontWeight: "600",
-                textAlign: "center",
               }}
             >
               Automatic capture · Front camera
             </Text>
-          </View>
+          )}
         </View>
-      ) : null}
-      {hasNativeVision && (
-        <AccountNotice
-          title={
-            failed || permissionState === "denied"
-              ? "Camera needs attention"
-              : ready
-                ? "Live guidance"
-                : "Getting ready"
-          }
-          busy={!failed && permissionState !== "denied" && !ready}
-          error={failed || permissionState === "denied"}
-          message={message}
-        />
-      )}
-      <Button secondary label="Close scanner" onPress={onCancel} />
-      <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18 }}>
-        Your head, shoulders, hips, knees and ankles must stay visible for
-        several checks. Capture is automatic; there is no shutter button. Images
-        are analysed on this device and are not uploaded.
-      </Text>
-    </View>
+        <View
+          style={{
+            position: "absolute",
+            left: metrics.gap,
+            right: metrics.gap,
+            bottom: insets.bottom + metrics.gap,
+            gap: metrics.compactGap,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: p.surface,
+              borderColor: p.line,
+              borderWidth: 1,
+              borderRadius: metrics.controlRadius,
+              paddingHorizontal: metrics.compactGap,
+              paddingVertical: metrics.compactGap,
+            }}
+          >
+            <AccountNotice
+              title={
+                !hasNativeVision
+                  ? "Scanner unavailable"
+                  : failed || permissionState === "denied"
+                    ? "Camera needs attention"
+                    : ready
+                      ? "Live guidance"
+                      : "Getting ready"
+              }
+              busy={
+                hasNativeVision &&
+                !failed &&
+                permissionState !== "denied" &&
+                !ready
+              }
+              error={hasNativeVision && (failed || permissionState === "denied")}
+              message={hasNativeVision ? message : visionUnavailableMessage}
+            />
+          </View>
+          <Button
+            secondary
+            label="Close scanner"
+            onPress={onCancel}
+            style={{ alignSelf: "stretch" }}
+          />
+          <Text style={{ color: "#FFFFFF", fontSize: 12, lineHeight: 18 }}>
+            Your head, shoulders, hips, knees and ankles must stay visible for
+            several checks. Capture is automatic; there is no shutter button.
+            Images are analysed on this device and are not uploaded.
+          </Text>
+        </View>
+      </View>
+    </Modal>
   );
 }

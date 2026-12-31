@@ -13,6 +13,9 @@
 // registerRootComponent(App);
 import { registerRootComponent } from "expo";
 import App from "./App";
+import { prepareTryOnResultCache } from "./src/photo/tryOnResultCacheNative";
+
+void prepareTryOnResultCache();
 
 try {
   // Loaded inside try/catch so a Firebase problem can never block the app from opening.

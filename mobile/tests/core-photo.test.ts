@@ -9,7 +9,7 @@ test("photo type and actual signature must agree", () => {
   const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
   assert.doesNotThrow(() => validatePhotoHeader("image/png", 100, png));
   assert.throws(() => validatePhotoHeader("image/jpeg", 100, png));
-  assert.throws(() => validatePhotoHeader("image/svg+xml", 100, png));
+  assert.equal(validatePhotoHeader("image/svg+xml", 100, png), "image/png");
   assert.throws(() =>
     validatePhotoHeader("image/png", 100, new Uint8Array([1, 2, 3])),
   );

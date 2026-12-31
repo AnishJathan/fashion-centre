@@ -53,6 +53,24 @@ export class NativeStorage {
     else this.recovery.delete(key);
     return value;
   }
+  async readStrict<T>(
+    key: string,
+    parse: (raw: string | null) => T,
+  ): Promise<T> {
+    this.baseline.delete(key);
+    const raw = await this.adapter.getItem(key);
+    let value: T;
+    try {
+      value = parse(raw);
+    } catch (error) {
+      this.recovery.add(key);
+      throw error;
+    }
+    this.baseline.set(key, raw);
+    if (raw !== null && !equivalent(raw, value)) this.recovery.add(key);
+    else this.recovery.delete(key);
+    return value;
+  }
   async assertCurrent(key: string): Promise<string | null> {
     if (!this.baseline.has(key))
       throw new Error(

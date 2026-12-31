@@ -18,23 +18,40 @@ export function PhotoEditor({ onSaved }: { onSaved?: () => void }) {
     [busy, setBusy] = useState(false),
     [rights, setRights] = useState(false),
     [scanning, setScanning] = useState(false),
+    [approvedPhoto, setApprovedPhoto] = useState<LocalPhoto | null>(null),
     [confirming, setConfirming] = useState(false);
   const alive = useRef(true),
     working = useRef(false),
     current = useRef<LocalPhoto | null>(null),
     epoch = useRef(0),
     controller = useRef<AbortController | null>(null);
+  const renderToken = epoch.current;
 
   function clear() {
     epoch.current++;
+    controller.current?.abort();
+    controller.current = null;
     void discard(current.current);
     current.current = null;
     setPhoto(null);
     setRights(false);
+    setApprovedPhoto(null);
     setConsentNote("");
     setConfirming(false);
     setMessage("");
     setMessageError(false);
+  }
+
+  function startScan(candidate?: LocalPhoto) {
+    if (
+      !alive.current ||
+      working.current ||
+      renderToken !== epoch.current ||
+      (candidate ? current.current !== candidate : current.current !== null)
+    )
+      return;
+    clear();
+    setScanning(true);
   }
 
   useEffect(() => {
@@ -48,12 +65,21 @@ export function PhotoEditor({ onSaved }: { onSaved?: () => void }) {
   }, []);
 
   async function save() {
-    if (!alive.current || !photo || !rights || working.current) return;
+    if (
+      !alive.current ||
+      renderToken !== epoch.current ||
+      !photo ||
+      approvedPhoto !== photo ||
+      current.current !== photo ||
+      !rights ||
+      working.current
+    )
+      return;
     working.current = true;
     setBusy(true);
     setMessage("");
     setMessageError(false);
-    const token = epoch.current;
+    const token = renderToken;
     controller.current = new AbortController();
     try {
       const form = new FormData();
@@ -69,13 +95,23 @@ export function PhotoEditor({ onSaved }: { onSaved?: () => void }) {
             ? "Your session expired. Sign in again."
             : "Could not save your photo.",
         );
-      if (alive.current && token === epoch.current) {
+      if (
+        alive.current &&
+        token === epoch.current &&
+        current.current === photo &&
+        approvedPhoto === photo
+      ) {
         clear();
         setMessage("Photo saved to your account.");
         onSaved?.();
       }
     } catch (e) {
-      if (alive.current && token === epoch.current) {
+      if (
+        alive.current &&
+        token === epoch.current &&
+        current.current === photo &&
+        approvedPhoto === photo
+      ) {
         setMessageError(true);
         setMessage(e instanceof Error ? e.message : "Photo upload failed.");
       }
@@ -104,14 +140,22 @@ export function PhotoEditor({ onSaved }: { onSaved?: () => void }) {
       )}
       {scanning ? (
         <CameraScanner
-          onCancel={() => setScanning(false)}
+          onCancel={() => {
+            if (renderToken !== epoch.current) return;
+            clear();
+            setScanning(false);
+          }}
           onAccepted={(next) => {
-            if (!alive.current) {
+            if (!alive.current || renderToken !== epoch.current) {
               void discard(next);
               return;
             }
+            epoch.current++;
             current.current = next;
             setPhoto(next);
+            setApprovedPhoto(null);
+            setRights(false);
+            setConsentNote("");
             setScanning(false);
             setMessageError(false);
             setMessage("Photo passed the on-device checks. Review it before saving.");
@@ -141,16 +185,15 @@ export function PhotoEditor({ onSaved }: { onSaved?: () => void }) {
               </Text>
             </View>
           )}
-          <Button
-            secondary
-            label="Scan full body automatically"
-            icon="camera"
-            disabled={busy || !hasNativeVision}
-            onPress={() => {
-              clear();
-              setScanning(true);
-            }}
-          />
+          {!photo && (
+            <Button
+              secondary
+              label="Scan full body automatically"
+              icon="camera"
+              disabled={busy || !hasNativeVision}
+              onPress={() => startScan()}
+            />
+          )}
         </>
       )}
       {busy && <AccountNotice busy message="Saving your account photo…" />}
@@ -166,41 +209,79 @@ export function PhotoEditor({ onSaved }: { onSaved?: () => void }) {
             {photo.width} × {photo.height} pixels · Local preview
           </Text>
           {!!photo.warning && <AccountNotice message={photo.warning} />}
-          <ConsentRow
-            checked={rights}
-            disabled={busy}
-            onChange={(value) => {
-              setRights(value);
-              if (value) setConsentNote("");
-            }}
-            label="I have permission to use this photo and agree to save it to my account on the configured Fashion Centre server."
-          />
-          {!!consentNote && (
-            <Text
-              accessibilityRole="alert"
-              style={{ color: p.error, fontSize: 13, lineHeight: 19 }}
-            >
-              {consentNote}
-            </Text>
+          {approvedPhoto !== photo ? (
+            <View style={{ gap: metrics.compactGap }}>
+              <Button
+                label="Keep this image"
+                onPress={() => {
+                  if (
+                    renderToken !== epoch.current ||
+                    current.current !== photo
+                  )
+                    return;
+                  epoch.current++;
+                  setApprovedPhoto(photo);
+                  setRights(false);
+                  setConsentNote("");
+                  setMessage("Image kept. Confirm consent before saving.");
+                }}
+              />
+              <Button
+                secondary
+                label="Discard & rescan"
+                onPress={() => startScan(photo)}
+              />
+            </View>
+          ) : (
+            <>
+              <ConsentRow
+                checked={rights}
+                disabled={busy}
+                onChange={(value) => {
+                  setRights(value);
+                  if (value) setConsentNote("");
+                }}
+                label="I have permission to use this photo and agree to save it to my account on the configured Fashion Centre server."
+              />
+              {!!consentNote && (
+                <Text
+                  accessibilityRole="alert"
+                  style={{ color: p.error, fontSize: 13, lineHeight: 19 }}
+                >
+                  {consentNote}
+                </Text>
+              )}
+              <Button
+                label={busy ? "Please wait…" : "Save photo to account"}
+                disabled={busy}
+                busy={busy}
+                onPress={() => {
+                  if (
+                    approvedPhoto !== photo ||
+                    current.current !== photo
+                  )
+                    return;
+                  if (!rights) {
+                    setConsentNote("Tick the consent box above to save this photo.");
+                    return;
+                  }
+                  setConfirming(true);
+                }}
+              />
+              <Button
+                secondary
+                label="Remove local photo"
+                disabled={busy}
+                onPress={() => {
+                  if (
+                    renderToken === epoch.current &&
+                    current.current === photo
+                  )
+                    clear();
+                }}
+              />
+            </>
           )}
-          <Button
-            label={busy ? "Please wait…" : "Save photo to account"}
-            disabled={busy}
-            busy={busy}
-            onPress={() => {
-              if (!rights) {
-                setConsentNote("Tick the consent box above to save this photo.");
-                return;
-              }
-              setConfirming(true);
-            }}
-          />
-          <Button
-            secondary
-            label="Remove local photo"
-            disabled={busy}
-            onPress={clear}
-          />
         </>
       )}
       {!scanning && (
