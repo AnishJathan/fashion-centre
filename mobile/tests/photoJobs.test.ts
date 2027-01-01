@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  pendingSubmissions,
+  hasPendingSubmission,
+  releaseSubmission,
   reserveSubmission,
   pollJob,
+  pollJobOnce,
   validJobId,
+  tryOnFailure,
   tryOnLimitMessage,
 } from "../src/photo/jobs.ts";
 import { createTryOnSession, verifyProfileAccount } from "../src/profileSession.ts";
@@ -57,6 +60,43 @@ test("polling is bounded and surfaces failure", async () => {
     }),
     "failed",
   );
+  assert.equal(
+    await pollJob({
+      id: "id",
+      active: () => true,
+      sleep,
+      read: async () => ({
+        ok: true,
+        json: async () => ({ status: "canceled" }),
+      }),
+    }),
+    "failed",
+  );
+});
+test("overlapping polls for the same account/product/job share one Worker status poll", async () => {
+  let calls = 0;
+  const options = {
+    id: "shared-job",
+    active: () => true,
+    sleep,
+    read: async (path: string) => {
+      calls++;
+      assert.equal(path, "/api/try-on/shared-job");
+      return {
+        ok: true,
+        json: async () => ({ status: "succeeded" }),
+      };
+    },
+  };
+
+  assert.deepEqual(
+    await Promise.all([
+      pollJobOnce("account-a", "product-a", options),
+      pollJobOnce("account-a", "product-a", options),
+    ]),
+    ["succeeded", "succeeded"],
+  );
+  assert.equal(calls, 1);
 });
 test("leaving prevents requests and ignores late status", async () => {
   let active = false;
@@ -98,19 +138,22 @@ test("untrusted identifiers fail before any read and pending submissions remain 
     }),
     /Invalid job/,
   );
-  pendingSubmissions.add("garment");
-  assert.equal(pendingSubmissions.has("garment"), true);
-  pendingSubmissions.delete("garment");
+  assert.equal(reserveSubmission("account-a", "garment"), true);
+  assert.equal(hasPendingSubmission("account-a", "garment"), true);
+  releaseSubmission("account-a", "garment");
 });
 
-test("reservation is synchronous and blocks concurrent instances before preflight", async () => {
-  assert.equal(reserveSubmission("same-garment"), true);
-  assert.equal(reserveSubmission("same-garment"), false);
+test("submission locks are isolated by verified account and product", async () => {
+  assert.equal(reserveSubmission("account-a", "same-garment"), true);
+  assert.equal(reserveSubmission("account-a", "same-garment"), false);
   await Promise.resolve();
-  assert.equal(reserveSubmission("same-garment"), false);
-  pendingSubmissions.delete("same-garment");
-  assert.equal(reserveSubmission("same-garment"), true);
-  pendingSubmissions.delete("same-garment");
+  assert.equal(reserveSubmission("account-a", "same-garment"), false);
+  assert.equal(reserveSubmission("account-b", "same-garment"), true);
+  assert.equal(hasPendingSubmission("account-a", "same-garment"), true);
+  assert.equal(hasPendingSubmission("account-b", "same-garment"), true);
+  releaseSubmission("account-b", "same-garment");
+  assert.equal(hasPendingSubmission("account-a", "same-garment"), true);
+  releaseSubmission("account-a", "same-garment");
 });
 
 // Execute the screen's real submission coordinator with all native/network
@@ -118,7 +161,8 @@ test("reservation is synchronous and blocks concurrent instances before prefligh
 import fs from "node:fs";
 import ts from "typescript";
 function submissionHarness(
-  outcome: "succeeded" | "failed" | "timeout" | "local-error" | "download-error" | "unauthorized" | "upload-error",
+  outcome: "succeeded" | "failed" | "timeout" | "local-error" | "download-error" | "unauthorized" | "upload-error" | "duplicate-409" | "other-409",
+  contentType?: string,
 ) {
   const source = ts.createSourceFile(
     "AccountScreens.tsx",
@@ -149,25 +193,51 @@ function submissionHarness(
     brandName: "A real brand",
   };
   let posts = 0;
+  const events: string[] = [];
   let message = "";
+  let inspectedHeader: string | undefined;
+  let appendedPhoto: { name: string; type: string } | undefined;
   const session = createTryOnSession();
   const ticket = session.bind("account-a");
-  const env = {
+  const env: Record<string, any> = {
     accountTicket: { current: ticket },
     tryOnSession: session,
     verifyProfileAccount: (read: any, active: any) => verifyProfileAccount(read, active, session),
     product,
     ready: true,
     consent: true,
-    submitted: { current: false },
+    submitted: { current: null },
     alive: { current: true },
+    resultTicket: { current: null },
     abort: { current: new AbortController() },
     temporary: { current: null },
     download: { current: null },
-    pendingSubmissions,
+    hasPendingSubmission,
     reserveSubmission,
+    releaseSubmission,
+    tryOnFailure,
     tryOnLimitMessage,
     validJobId,
+    saveTryOnSubmitting: async (accountId: string, productId: string) => {
+      assert.equal(accountId, ticket.accountId);
+      assert.equal(productId, product.id);
+      events.push("marker");
+    },
+    saveTryOnRunning: async (
+      accountId: string,
+      productId: string,
+      jobId: string,
+    ) => {
+      assert.equal(accountId, ticket.accountId);
+      assert.equal(productId, product.id);
+      assert.equal(jobId, "fake-job");
+      events.push("running");
+    },
+    removeTryOnJob: async (accountId: string, productId: string) => {
+      assert.equal(accountId, ticket.accountId);
+      assert.equal(productId, product.id);
+      events.push("remove");
+    },
     MAX_PHOTO_BYTES: 10 * 1024 * 1024,
     setBusy: () => {},
     setResult: () => {},
@@ -185,40 +255,77 @@ function submissionHarness(
         return {
           downloadAsync: async () => {
             if (outcome === "download-error") throw Error("Native download implementation details");
-            return { status: 200, headers: { "content-type": "image/jpeg" } };
+            return {
+              status: 200,
+              headers: contentType === undefined ? {} : { "content-type": contentType },
+            };
           },
           cancelAsync: async () => {},
         };
       },
       deleteAsync: async () => {},
     },
-    inspectFile: async () => {
+    inspectFile: async (_target: string, header?: string) => {
+      inspectedHeader = header;
       if (outcome === "local-error") throw Error("Local validation failure");
+      return { width: 10, height: 10, type: "image/jpeg" };
     },
-    appendPhoto: () => {},
+    appendPhoto: (_form: FormData, _key: string, photo: { name: string; type: string }) => {
+      appendedPhoto = photo;
+    },
     apiFetch: async (path: string) => {
       if (path === "/api/auth/me") return { ok: true, status: 200, json: async () => ({ id: "account-a" }) };
-      posts++;
-      if (outcome === "upload-error") return Response.json({code:"try_on_upload_failed"}, {status:503});
+      if (path === "/api/try-on/me") {
+        posts++;
+        events.push("post");
+      }
+      if (outcome === "upload-error") return Response.json({
+        code: "try_on_upload_failed",
+        message: "Image upload failed before generation. Please try again.",
+      }, {status:503});
+      if (outcome === "duplicate-409") return Response.json({
+        code: "try_on_already_submitted",
+        message: "An identical try-on is starting or its outcome is unknown. Check again later.",
+      }, {status:409});
+      if (outcome === "other-409") return Response.json({message:"Add a photo first."}, {status:409});
       return {
         ok: outcome !== "unauthorized",
         status: outcome === "unauthorized" ? 401 : 200,
         json: async () => ({ id: "fake-job" }),
       };
     },
-    pollJob: async () => outcome,
+    pollJobOnce: async () => {
+      events.push("poll");
+      return outcome;
+    },
+  };
+  env.clearResult = () => {
+    env.resultTicket.current = null;
+    env.setResult("");
+  };
+  env.displayResult = (jobId: string, ticket: { accountId: string }) => {
+    env.resultTicket.current = ticket;
+    env.setResult(jobId);
   };
   const execute = new Function("env", `with(env){${code};return run;}`)(
     env,
   ) as () => Promise<void>;
-  return { env, execute, posts: () => posts, message: () => message };
+  return {
+    env,
+    execute,
+    posts: () => posts,
+    events: () => events,
+    message: () => message,
+    inspectedHeader: () => inspectedHeader,
+    appendedPhoto: () => appendedPhoto,
+  };
 }
 test("a garment download error is recoverable without starting a job", async () => {
   const h = submissionHarness("download-error");
   await h.execute();
   assert.equal(h.posts(), 0);
-  assert.equal(pendingSubmissions.has(h.env.product.id), false);
-  assert.equal(h.env.submitted.current, false);
+  assert.equal(hasPendingSubmission("account-a", h.env.product.id), false);
+  assert.equal(h.env.submitted.current, null);
   assert.match(h.message(), /Check your connection and try again/);
   assert.doesNotMatch(h.message(), /implementation details/);
 });
@@ -232,8 +339,8 @@ test("screen enables explicit retry only after definite safe outcomes", async ()
   ] as const) {
     const h = submissionHarness(outcome);
     await h.execute();
-    assert.equal(h.env.submitted.current, false, outcome);
-    assert.equal(pendingSubmissions.has(h.env.product.id), false, outcome);
+    assert.equal(h.env.submitted.current, null, outcome);
+    assert.equal(hasPendingSubmission("account-a", h.env.product.id), false, outcome);
     await h.execute();
     assert.equal(h.posts(), outcome === "local-error" ? 0 : outcome === "unauthorized" ? 1 : 2, outcome);
   }
@@ -241,13 +348,55 @@ test("screen enables explicit retry only after definite safe outcomes", async ()
 test("screen timeout retains uncertainty lock and blocks another paid submission", async () => {
   const h = submissionHarness("timeout");
   await h.execute();
-  assert.equal(h.env.submitted.current, true);
-  assert.equal(pendingSubmissions.has(h.env.product.id), true);
+  assert.equal(h.env.submitted.current, "account-a");
+  assert.equal(hasPendingSubmission("account-a", h.env.product.id), true);
+  assert.equal(reserveSubmission("account-b", h.env.product.id), true);
+  assert.equal(hasPendingSubmission("account-a", h.env.product.id), true);
+  releaseSubmission("account-b", h.env.product.id);
   await h.execute();
   assert.equal(h.posts(), 1);
-  pendingSubmissions.delete(h.env.product.id);
+  releaseSubmission("account-a", h.env.product.id);
 });
 
+test("duplicate 409 retains the submission lock while other 409 responses remain retryable", async () => {
+  const duplicate = submissionHarness("duplicate-409");
+  await duplicate.execute();
+  assert.deepEqual(duplicate.events(), ["marker", "post"]);
+  assert.equal(duplicate.env.submitted.current, "account-a");
+  assert.equal(hasPendingSubmission("account-a", duplicate.env.product.id), true);
+  assert.match(duplicate.message(), /outcome is unknown/);
+  await duplicate.execute();
+  assert.equal(duplicate.posts(), 1);
+  releaseSubmission("account-a", duplicate.env.product.id);
+
+  const other = submissionHarness("other-409");
+  await other.execute();
+  assert.equal(other.env.submitted.current, null);
+  assert.equal(hasPendingSubmission("account-a", other.env.product.id), false);
+  assert.match(other.message(), /Save your full-body photo first/);
+});
+
+test("missing and generic garment content types use the validated image type in multipart data", async () => {
+  for (const header of [undefined, "application/octet-stream", "application/x-image"]) {
+    const h = submissionHarness("succeeded", header);
+    await h.execute();
+    assert.equal(h.inspectedHeader(), header);
+    assert.equal(h.appendedPhoto()?.name, "garment.jpg");
+    assert.equal(h.appendedPhoto()?.type, "image/jpeg");
+    releaseSubmission("account-a", h.env.product.id);
+  }
+});
+
+test("503 pre-generation upload errors show the backend message and allow retry", async () => {
+  const h = submissionHarness("upload-error");
+  await h.execute();
+  assert.match(
+    h.message(),
+    /^Image upload failed before generation\. Please try again\./,
+  );
+  assert.equal(h.env.submitted.current, null);
+  assert.equal(hasPendingSubmission("account-a", h.env.product.id), false);
+});
 
 test("only confirmed success enters the account-scoped session gallery", async () => {
   for (const outcome of ["succeeded", "failed", "timeout", "local-error", "unauthorized"] as const) {
@@ -255,12 +404,14 @@ test("only confirmed success enters the account-scoped session gallery", async (
     await h.execute();
     const looks = h.env.tryOnSession.read(h.env.accountTicket.current);
     assert.equal(looks.length, outcome === "succeeded" ? 1 : 0, outcome);
+    if (outcome === "succeeded")
+      assert.deepEqual(h.events(), ["marker", "post", "running", "poll", "remove"]);
     if (looks.length) {
       assert.equal(looks[0].jobId, "fake-job");
       assert.equal(looks[0].productName, "A real garment");
       assert.deepEqual(Object.keys(looks[0]).sort(), ["brandName", "completedAt", "jobId", "productId", "productName"]);
     }
-    pendingSubmissions.delete(h.env.product.id);
+    releaseSubmission("account-a", h.env.product.id);
   }
 });
 
@@ -279,7 +430,9 @@ test("account switch after success hides the result instead of attributing it to
   assert.equal(h.posts(), 1);
   assert.equal(h.env.tryOnSession.read(h.env.accountTicket.current).length, 0);
   assert.equal(displayed, 1, "only the initial result reset, never a result URL");
-  assert.equal(pendingSubmissions.has(h.env.product.id), false);
+  assert.equal(hasPendingSubmission("account-a", h.env.product.id), true);
+  assert.ok(!h.events().includes("remove"));
+  releaseSubmission("account-a", h.env.product.id);
 });
 
 test("leaving during final identity verification never records or displays a result", async () => {
@@ -303,9 +456,9 @@ test("compact saved-photo screen keeps every generation gate before any request"
     (env: any) => { env.product = undefined; },
     (env: any) => { env.ready = false; },
     (env: any) => { env.consent = false; },
-    (env: any) => { env.submitted.current = true; },
+    (env: any) => { env.submitted.current = "account-a"; },
     (env: any) => { env.alive.current = false; },
-    (env: any) => { pendingSubmissions.add(env.product.id); },
+    (env: any) => { reserveSubmission("account-a", env.product.id); },
   ];
   for (const block of blockers) {
     const h = submissionHarness("succeeded");
@@ -318,6 +471,6 @@ test("compact saved-photo screen keeps every generation gate before any request"
     assert.equal(reads, 0);
     assert.equal(h.posts(), 0);
     assert.equal(h.env.tryOnSession.read(h.env.accountTicket.current).length, 0);
-    pendingSubmissions.delete(id);
+    releaseSubmission("account-a", id);
   }
 });

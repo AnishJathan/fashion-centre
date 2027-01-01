@@ -64,7 +64,7 @@ export async function inspectFile(uri: string, declaredType?: string) {
   if (!dimensions) throw new Error("Unsupported or damaged image dimensions.");
   validateDimensions(dimensions.width, dimensions.height);
   if (type === "image/png") validateStillPng(bytes);
-  return dimensions;
+  return { ...dimensions, type };
 }
 let pickerOpen = false;
 export function isPickingLibraryPhoto() { return pickerOpen; }

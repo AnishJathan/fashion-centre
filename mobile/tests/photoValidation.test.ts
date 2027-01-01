@@ -38,3 +38,16 @@ test("reject invalid file size, mismatched bytes and excessive dimensions", () =
   assert.equal(encodedDimensions("image/jpeg", new Uint8Array()), null);
   assert.throws(() => validateStillPng(new Uint8Array(12)));
 });
+test("valid image signatures determine the type when the content-type header is absent or generic", () => {
+  const jpeg = Uint8Array.from([255, 216, 255, 217]);
+  for (const header of [undefined, "application/octet-stream", "application/x-image"]) {
+    assert.equal(validatePhotoHeader(header, jpeg.length, jpeg), "image/jpeg");
+  }
+  assert.throws(() =>
+    validatePhotoHeader(undefined, 4, Uint8Array.from([1, 2, 3, 4])),
+  );
+  assert.throws(() =>
+    validatePhotoHeader("image/png", jpeg.length, jpeg),
+    /contents do not match/,
+  );
+});

@@ -54,6 +54,7 @@ import {
   MAX_PHOTO_BYTES,
   resolutionWarning,
 } from "./photo/validation";
+import { useAuthenticatedTryOnResult } from "./photo/useAuthenticatedTryOnResult";
 type Props = {
   route: Route;
   navigate: (route: Route) => void;
@@ -61,12 +62,20 @@ type Props = {
   onPhotoSaved?: () => void | Promise<void>;
 };
 import {
-  pendingSubmissions,
+  hasPendingSubmission,
   reserveSubmission,
-  pollJob,
-  tryOnLimitMessage,
+  releaseSubmission,
+  pollJobOnce,
+  tryOnFailure,
   validJobId,
 } from "./photo/jobs";
+import {
+  readTryOnJobsForAccount,
+  removeTryOnJob,
+  saveTryOnRunning,
+  saveTryOnSubmitting,
+  TryOnJobStorageRecoveryError,
+} from "./photo/tryOnJobStore";
 import Svg, { Path } from "react-native-svg";
 const configuredUrl = (path: string) => {
   try {
@@ -646,17 +655,51 @@ function SavedTryOn({ route, navigate }: Props) {
   const [prerequisite, setPrerequisite] = useState<"sign-in" | "photo" | null>(null);
   const [checkVersion, setCheckVersion] = useState(0);
   const accountTicket = useRef<AccountTicket | null>(null);
+  const lastVerifiedTicket = useRef<AccountTicket | null>(null);
+  const resultTicket = useRef<AccountTicket | null>(null);
+  const currentResult =
+    result &&
+    accountTicket.current &&
+    resultTicket.current?.accountId === accountTicket.current.accountId &&
+    resultTicket.current?.revision === accountTicket.current.revision &&
+    tryOnSession.current(accountTicket.current)
+      ? result
+      : "";
+  const resultImage = useAuthenticatedTryOnResult(
+    currentResult || null,
+    accountTicket.current,
+    previewVersion,
+  );
   const [editing, setEditing] = useState(false);
+
+  function clearResult() {
+    resultTicket.current = null;
+    setResult("");
+  }
+
+  function displayResult(jobId: string, ticket: AccountTicket) {
+    resultTicket.current = ticket;
+    setResult(jobId);
+  }
+  const activeTicket = accountTicket.current;
+  const activeAccountId =
+    activeTicket && tryOnSession.current(activeTicket)
+      ? activeTicket.accountId
+      : null;
+  const accountSubmissionPending =
+    !!activeAccountId &&
+    !!product &&
+    hasPendingSubmission(activeAccountId, product.id);
 
   function onPhotoSaved() {
     setEditing(false);
-    setResult("");
+    clearResult();
     setPreviewError(false);
     setPreviewVersion(v => v + 1);
     setCheckVersion(v => v + 1); // check the account and photo again
   }
   const alive = useRef(true),
-    submitted = useRef(false),
+    submitted = useRef<string | null>(null),
     abort = useRef(new AbortController()),
     download = useRef<ReturnType<typeof FS.createDownloadResumable> | null>(
       null,
@@ -682,11 +725,158 @@ function SavedTryOn({ route, navigate }: Props) {
       .then(async (verified) => {
         if (!active || !alive.current || checkAbort.signal.aborted) return;
         if (!verified) {
+          lastVerifiedTicket.current = null;
+          clearResult();
+          setPreviewError(false);
+          setPreviewVersion((value) => value + 1);
+          setConfirming(false);
           setPrerequisite("sign-in");
           setMessage("");
           return;
         }
+        const previousTicket = lastVerifiedTicket.current;
+        if (
+          previousTicket &&
+          (previousTicket.accountId !== verified.ticket.accountId ||
+            previousTicket.revision !== verified.ticket.revision)
+        ) {
+          clearResult();
+          setPreviewError(false);
+          setPreviewVersion((value) => value + 1);
+          setBusy(false);
+          setConfirming(false);
+        }
+        lastVerifiedTicket.current = verified.ticket;
         accountTicket.current = verified.ticket;
+        const ticket = verified.ticket;
+        const isCurrent = () =>
+          active &&
+          alive.current &&
+          !checkAbort.signal.aborted &&
+          accountTicket.current === ticket &&
+          tryOnSession.current(ticket);
+        let hasRecoveryNotice = false;
+        const savedJobs = await readTryOnJobsForAccount(ticket.accountId);
+        if (!isCurrent()) return;
+        for (const record of savedJobs) {
+          if (record.accountId !== ticket.accountId) continue;
+          if (!hasPendingSubmission(ticket.accountId, record.productId))
+            reserveSubmission(ticket.accountId, record.productId);
+
+          if (record.state === "submitting") {
+            if (record.productId === product?.id) {
+              hasRecoveryNotice = true;
+              setStatusError(true);
+              setMessage(
+                "A try-on submission may have started before this app was interrupted. Its outcome is uncertain; it will not be submitted again automatically.",
+              );
+            }
+            continue;
+          }
+
+          const selectedProduct = record.productId === product?.id;
+          if (selectedProduct) {
+            hasRecoveryNotice = true;
+            setStatusError(false);
+            setBusy(true);
+            setMessage("Resuming your previously submitted try-on…");
+          }
+          void (async () => {
+            try {
+              const outcome = await pollJobOnce(ticket.accountId, record.productId, {
+                id: record.jobId,
+                active: isCurrent,
+                read: (path) =>
+                  apiFetch(path, { signal: checkAbort.signal }),
+              });
+              if (!isCurrent() || outcome === "stopped") return;
+              if (outcome === "timeout") {
+                if (selectedProduct) {
+                  setStatusError(true);
+                  setMessage(
+                    "This saved try-on is still running or could not be confirmed. It remains blocked; no new request was sent.",
+                  );
+                }
+                return;
+              }
+
+              if (outcome === "failed") {
+                try {
+                  await removeTryOnJob(ticket.accountId, record.productId);
+                } catch (e) {
+                  throw new Error(
+                    "The saved try-on failed, but its recovery record could not be cleared (" +
+                      errorText(e) +
+                      "). This garment remains blocked; no new generation was sent.",
+                  );
+                }
+                releaseSubmission(ticket.accountId, record.productId);
+                if (selectedProduct) {
+                  setStatusError(true);
+                  setMessage("The saved try-on did not complete.");
+                }
+                return;
+              }
+
+              const currentAccount = await verifyProfileAccount(
+                () =>
+                  apiFetch("/api/auth/me", {
+                    signal: checkAbort.signal,
+                    cache: "no-store",
+                  }),
+                isCurrent,
+              );
+              if (
+                !currentAccount ||
+                !isCurrent() ||
+                currentAccount.account.id !== ticket.accountId
+              )
+                return;
+
+              const recoveredProduct = products.find(
+                (item) => item.id === record.productId,
+              );
+              if (recoveredProduct) {
+                tryOnSession.recordSucceeded(ticket, {
+                  jobId: record.jobId,
+                  productId: record.productId,
+                  productName: recoveredProduct.name,
+                  brandName: recoveredProduct.brandName,
+                  completedAt: Date.now(),
+                });
+              }
+              if (selectedProduct) {
+                displayResult(record.jobId, ticket);
+                setStatusError(false);
+                setMessage(
+                  "Generated illustration, not a guarantee of size or physical fit.",
+                );
+              }
+              try {
+                await removeTryOnJob(ticket.accountId, record.productId);
+              } catch (e) {
+                throw new Error(
+                  "The saved try-on completed, but its recovery record could not be cleared (" +
+                    errorText(e) +
+                    "). This garment remains blocked; no new generation was sent.",
+                );
+              }
+              releaseSubmission(ticket.accountId, record.productId);
+            } catch (e) {
+              if (isCurrent()) {
+                setStatusError(true);
+                setMessage(
+                  errorText(e) +
+                    (selectedProduct
+                      ? " The saved job remains blocked; no new generation was sent."
+                      : " Another saved try-on remains blocked; no new generation was sent."),
+                );
+              }
+            } finally {
+              if (isCurrent() && selectedProduct) setBusy(false);
+            }
+          })();
+        }
         const photo = await apiFetch("/api/users/me/photo", {
           method: "HEAD",
           signal: checkAbort.signal,
@@ -707,7 +897,7 @@ function SavedTryOn({ route, navigate }: Props) {
         }
         if (!photo.ok) throw new Error("We couldn’t check your saved photo. Please try again.");
         setReady(true);
-        setMessage("");
+        if (!hasRecoveryNotice) setMessage("");
       })
       .catch((e) => {
         if (active && alive.current) {
@@ -727,7 +917,7 @@ function SavedTryOn({ route, navigate }: Props) {
           accountTicket.current = null;
           setReady(false);
           setConsent(false);
-          setResult("");
+          clearResult();
           setChecking(false);
           setPrerequisite(null);
           setStatusError(false);
@@ -752,14 +942,26 @@ function SavedTryOn({ route, navigate }: Props) {
     };
   }, [checkVersion]);
   async function run() {
-    if (!product || !ready || !consent || submitted.current || !alive.current)
+    const ticket = accountTicket.current;
+    if (
+      !product ||
+      !ready ||
+      !consent ||
+      !alive.current ||
+      !ticket ||
+      !tryOnSession.current(ticket) ||
+      submitted.current === ticket.accountId
+    )
       return;
-    if (!reserveSubmission(product.id)) return;
+    if (!reserveSubmission(ticket.accountId, product.id)) return;
     let postBegan = false;
+    let submittingMarkerSaved = false;
+    let markerCleanupFailed = false;
     let terminal = false;
-    submitted.current = true;
+    let runningPersistenceFailed = false;
+    submitted.current = ticket.accountId;
     abort.current = new AbortController();
-    setResult("");
+    clearResult();
     setStatusError(false);
     setPreviewError(false);
     setBusy(true);
@@ -776,7 +978,6 @@ function SavedTryOn({ route, navigate }: Props) {
       if (!verified || !accountTicket.current || !tryOnSession.current(accountTicket.current) ||
           verified.account.id !== accountTicket.current.accountId)
         throw new Error("Your account changed. Reopen try-on and review your saved photo.");
-      const ticket = accountTicket.current;
       const uri = safeGarmentUrl(product.image, new URL(apiUrl("/")).origin);
       if (!FS.cacheDirectory)
         throw new Error("Temporary file storage is unavailable.");
@@ -808,8 +1009,10 @@ function SavedTryOn({ route, navigate }: Props) {
         ([k]) => k.toLowerCase() === "content-type",
       )?.[1];
       const header =
-        typeof rawHeader === "string" ? rawHeader.split(";")[0] : "";
-      await inspectFile(target, header);
+        typeof rawHeader === "string"
+          ? rawHeader.split(";")[0].trim().toLowerCase()
+          : undefined;
+      const { type: garmentType } = await inspectFile(target, header);
       if (!alive.current) return;
       if (abort.current.signal.aborted)
         throw new Error("The garment took too long to load. Try again.");
@@ -820,26 +1023,51 @@ function SavedTryOn({ route, navigate }: Props) {
         uri: target,
         name:
           "garment." +
-          (header === "image/png"
+          (garmentType === "image/png"
             ? "png"
-            : header === "image/webp"
+            : garmentType === "image/webp"
               ? "webp"
               : "jpg"),
-        type: header,
+        type: garmentType,
       });
       setMessage("Submitting one try-on request…");
+      try {
+        await saveTryOnSubmitting(ticket.accountId, product.id);
+        submittingMarkerSaved = true;
+      } catch (error) {
+        if (error instanceof TryOnJobStorageRecoveryError) throw error;
+        throw new Error(
+          "Could not save the pending request on this device. No try-on request was sent, so it is safe to retry.",
+        );
+      }
+      if (
+        !alive.current ||
+        abort.current.signal.aborted ||
+        accountTicket.current !== ticket ||
+        !tryOnSession.current(ticket)
+      )
+        throw new Error(
+          "Your account changed. Reopen try-on before sending images.",
+        );
       postBegan = true;
       const start = await apiFetch("/api/try-on/me", {
         method: "POST",
         body: form,
         signal: abort.current?.signal,
       });
-      if ((start.status >= 400 && start.status < 500 && start.status !== 408) || start.status === 503) postBegan = false;
+      const failure = start.ok
+        ? { message: null, duplicate: false }
+        : await tryOnFailure(start);
+      if (
+        ((start.status >= 400 && start.status < 500 && start.status !== 408) ||
+          start.status === 503) &&
+        !(start.status === 409 && failure.duplicate)
+      )
+        postBegan = false;
       if (start.status === 401) tryOnSession.clear();
       if (!start.ok) {
-        const limit = await tryOnLimitMessage(start);
         throw new Error(
-          limit ??
+          failure.message ??
             (start.status === 401
               ? "Session expired. Sign in again."
               : start.status === 409
@@ -856,20 +1084,51 @@ function SavedTryOn({ route, navigate }: Props) {
         throw new Error(
           "Invalid job response. Do not submit again until the outcome is confirmed.",
         );
-      setMessage(
-        "Your look is being generated. Keep this screen open to follow its progress.",
-      );
+      try {
+        await saveTryOnRunning(ticket.accountId, product.id, job.id);
+      } catch {
+        runningPersistenceFailed = true;
+        if (
+          alive.current &&
+          !abort.current.signal.aborted &&
+          accountTicket.current === ticket &&
+          tryOnSession.current(ticket)
+        ) {
+          setStatusError(true);
+          setMessage(
+            "The try-on was submitted, but restart recovery could not be saved. Keep this screen open while we check its result.",
+          );
+        }
+      }
+      if (
+        !alive.current ||
+        abort.current.signal.aborted ||
+        accountTicket.current !== ticket ||
+        !tryOnSession.current(ticket)
+      )
+        return;
+      if (!runningPersistenceFailed)
+        setMessage(
+          "Your look is being generated. Keep this screen open to follow its progress.",
+        );
       const timeout = setTimeout(() => abort.current.abort(), 90000);
       try {
-        const outcome = await pollJob({
-          id: job.id,
-          active: () => alive.current,
-          read: (path) => apiFetch(path, { signal: abort.current?.signal }),
-        });
+        const outcome = await pollJobOnce(
+          ticket.accountId,
+          product.id,
+          {
+            id: job.id,
+            active: () =>
+              alive.current &&
+              !abort.current.signal.aborted &&
+              accountTicket.current === ticket &&
+              tryOnSession.current(ticket),
+            read: (path) =>
+              apiFetch(path, { signal: abort.current?.signal }),
+          },
+        );
         if (outcome === "stopped") return;
         if (outcome === "succeeded") {
-          pendingSubmissions.delete(product.id);
-          terminal = true;
           const currentAccount = await verifyProfileAccount(
             () => apiFetch("/api/auth/me", { signal: abort.current.signal, cache: "no-store" }),
             () => alive.current && !abort.current.signal.aborted,
@@ -883,16 +1142,37 @@ function SavedTryOn({ route, navigate }: Props) {
             brandName: product.brandName,
             completedAt: Date.now(),
           });
-          setResult(
-            apiUrl("/api/try-on/" + encodeURIComponent(job.id) + "/result"),
-          );
+          displayResult(job.id, ticket);
+          setStatusError(runningPersistenceFailed);
           setMessage(
-            "Generated illustration, not a guarantee of size or physical fit.",
+            runningPersistenceFailed
+              ? "Generated illustration, not a guarantee of size or physical fit. Restart recovery could not be saved for this job."
+              : "Generated illustration, not a guarantee of size or physical fit.",
           );
+          try {
+            await removeTryOnJob(ticket.accountId, product.id);
+          } catch (e) {
+            throw new Error(
+              "The try-on completed, but its recovery record could not be cleared (" +
+                errorText(e) +
+                "). This garment remains blocked; no new generation was sent.",
+            );
+          }
+          releaseSubmission(ticket.accountId, product.id);
+          terminal = true;
           return;
         }
         if (outcome === "failed") {
-          pendingSubmissions.delete(product.id);
+          try {
+            await removeTryOnJob(ticket.accountId, product.id);
+          } catch (e) {
+            throw new Error(
+              "The try-on failed, but its recovery record could not be cleared (" +
+                errorText(e) +
+                "). This garment remains blocked; no new generation was sent.",
+            );
+          }
+          releaseSubmission(ticket.accountId, product.id);
           terminal = true;
           throw new Error("Try-on did not complete.");
         }
@@ -905,12 +1185,33 @@ function SavedTryOn({ route, navigate }: Props) {
     } catch (e) {
       if (alive.current) {
         setStatusError(true);
-        setMessage(errorText(e) + " No automatic retry was made.");
+        setMessage(
+          runningPersistenceFailed
+            ? errorText(e) +
+                " Restart recovery could not be saved; no automatic retry was made."
+            : errorText(e) + " No automatic retry was made.",
+        );
       }
     } finally {
       clearTimeout(totalTimeout);
-      if (!postBegan) {
-        pendingSubmissions.delete(product.id);
+      if (submittingMarkerSaved && !postBegan) {
+        try {
+          await removeTryOnJob(ticket.accountId, product.id);
+          submittingMarkerSaved = false;
+        } catch (e) {
+          markerCleanupFailed = true;
+          if (alive.current) {
+            setStatusError(true);
+            setMessage(
+              "The try-on request was not sent or was definitely rejected, but its saved pending record could not be cleared (" +
+                errorText(e) +
+                "). This garment remains blocked; no new generation will be sent.",
+            );
+          }
+        }
+      }
+      if (!postBegan && !markerCleanupFailed) {
+        releaseSubmission(ticket.accountId, product.id);
       }
       if (temporary.current) {
         await FS.deleteAsync(temporary.current, { idempotent: true }).catch(
@@ -918,7 +1219,9 @@ function SavedTryOn({ route, navigate }: Props) {
         );
         temporary.current = null;
       }
-      if (!postBegan || terminal) submitted.current = false;
+      if (((!postBegan && !markerCleanupFailed) || terminal) &&
+          submitted.current === ticket.accountId)
+        submitted.current = null;
       if (alive.current) setBusy(false);
     }
   }
@@ -950,11 +1253,7 @@ function SavedTryOn({ route, navigate }: Props) {
          {checking ? (
   <AccountNotice compact busy message="Checking account and photo…" />
 ) : prerequisite === "photo" ? (
-  <AccountNotice
-    compact
-    title="Account photo unavailable"
-    message="Saving a full-body photo to your account isn't available in this version yet. Try-on needs a saved account photo."
-  />
+  <PhotoEditor onSaved={onPhotoSaved} />
 ) : prerequisite ? (
   <Button label={prerequisite === "sign-in" ? "Sign in to continue" : "Add an account photo"} onPress={() => navigate({ name: "login", productId: product?.id, brandId: route.brandId })} />
 ) : (
@@ -976,18 +1275,48 @@ function SavedTryOn({ route, navigate }: Props) {
         <>
           {(busy || statusError) && <AccountNotice compact message={message} error={statusError} busy={busy} />}
           <Card>
-            <AccountSection title={result ? "Your generated look" : "Review your saved photo"} description={result ? "Generated illustration, not a guarantee of size or physical fit." : "This is the photo that will be used for your try-on."} />
-            {!previewError ? (
+            <AccountSection title={currentResult ? "Your generated look" : "Review your saved photo"} description={currentResult ? "Generated illustration, not a guarantee of size or physical fit." : "This is the photo that will be used for your try-on."} />
+            {currentResult && resultImage.loading ? (
+              <View
+                style={{
+                  minHeight: 180,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <ActivityIndicator
+                  color={p.accent}
+                  accessibilityLabel="Loading generated try-on"
+                />
+              </View>
+            ) : !previewError && (!currentResult || resultImage.uri) ? (
               <PhotoPreview
-                compact={!result}
-                key={`${result}:${previewVersion}`}
-                source={{ uri: result || configuredUrl("/api/users/me/photo"), cache: "reload" }}
-                label={result ? "Generated try-on result" : "Saved account photo"}
-                onError={() => setPreviewError(true)}
+                compact={!currentResult}
+                key={`${currentResult}:${previewVersion}`}
+                source={{
+                  uri:
+                    currentResult && resultImage.uri
+                      ? resultImage.uri
+                      : configuredUrl("/api/users/me/photo"),
+                  cache: "reload",
+                }}
+                label={currentResult ? "Generated try-on result" : "Saved account photo"}
+                onLoadEnd={currentResult ? resultImage.onLoadEnd : undefined}
+                onError={() => {
+                  if (currentResult) resultImage.onLoadError();
+                  setPreviewError(true);
+                }}
               />
             ) : (
               <>
-                <AccountNotice compact error message="The preview could not load. Retrying the image will not submit a new generation." />
+                <AccountNotice
+                  compact
+                  error
+                  message={
+                    resultImage.error ||
+                    "The preview could not load. Retrying the image will not submit a new generation."
+                  }
+                />
                 <Button label="Reload preview" secondary onPress={() => { setPreviewError(false); setPreviewVersion((value) => value + 1); }} />
               </>
             )}
@@ -1008,14 +1337,14 @@ function SavedTryOn({ route, navigate }: Props) {
             />
             <Button
               busy={busy}
-              label={busy ? "Generating…" : result ? "Generate another look" : "Generate with saved photo"}
-              disabled={!product || !ready || !consent || busy || submitted.current || pendingSubmissions.has(product.id)}
+              label={busy ? "Generating…" : currentResult ? "Generate another look" : "Generate with saved photo"}
+              disabled={!product || !ready || !consent || busy || (!!activeAccountId && submitted.current === activeAccountId) || accountSubmissionPending}
               onPress={() => {
                 reviewedTicket.current = accountTicket.current;
                 setConfirming(true);
               }}
             />
-            {!busy && pendingSubmissions.has(product.id) && (
+            {!busy && accountSubmissionPending && (
               <AccountNotice compact title="Submission protected" message="An earlier submission has an unknown outcome. Check the service before trying again; this garment stays blocked for this app session." />
             )}
           </Card>
